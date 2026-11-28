@@ -50,6 +50,13 @@ export class FiscalController {
     return this.settings.overview();
   }
 
+  /** Valida o token do ambiente ativo junto à Focus NFe (não emite nada). */
+  @Post('test-connection')
+  @FiscalAdmin()
+  testConnection(@Req() req: any) {
+    return this.nfce.testConnection(actorOf(req));
+  }
+
   @Put('enabled')
   @FiscalAdmin()
   setEnabled(@Body() body: { enabled: boolean }, @Req() req: any) {

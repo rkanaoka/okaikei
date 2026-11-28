@@ -6,6 +6,7 @@ import {
 } from '@/modules/ponto-de-venda/application/use-cases/print-template-defaults';
 import { PrintTemplatesService } from '@/modules/ponto-de-venda/application/use-cases/print-templates.service';
 import { PaymentMethodsService } from '@/modules/ponto-de-venda/application/use-cases/payment-methods.service';
+import { PrintRetryQueueService, PrintJobContext } from '@/modules/ponto-de-venda/application/use-cases/print-retry-queue.service';
 
 const ESC = 0x1b;
 const GS  = 0x1d;
@@ -53,7 +54,42 @@ export class PrintingService {
     @Inject(ESC_POS_CLIENT_PORT)     private readonly escPos:      EscPosClientPort,
     private readonly templates: PrintTemplatesService,
     private readonly paymentMethods: PaymentMethodsService,
+    private readonly retryQueue: PrintRetryQueueService,
   ) {}
+
+  /**
+   * Envio de impressões automáticas (pedido, recibo, cupom, junção): tenta na hora e,
+   * se a impressora não responder, entrega o ticket à fila de contingência
+   * (PrintRetryQueueService), que reenvia e avisa por WhatsApp se esgotar.
+   * Retorna true se imprimiu agora. Impressões interativas (teste, amostra, resumo,
+   * DANFE) continuam usando escPos.send direto: o erro volta para a tela do operador.
+   */
+  private async deliver(
+    printer: { category: string; ip: string; port: number; label?: string | null },
+    ticket: Buffer,
+    context: PrintJobContext,
+  ): Promise<boolean> {
+    try {
+      await this.escPos.send(printer.ip, printer.port, ticket);
+      return true;
+    } catch (err) {
+      await this.retryQueue.enqueueFailed(printer, ticket, err, context);
+      return false;
+    }
+  }
+
+  private jobContext(kind: string, comanda: any, items?: any[]): PrintJobContext {
+    return {
+      kind,
+      comandaNumber: comanda?.number ?? null,
+      tableLabel:    comanda?.table?.label ?? (comanda?.table?.number != null ? String(comanda.table.number) : null),
+      customerName:  comanda?.customerName ?? null,
+      items: items?.map((i) => {
+        const name = i.menuItem?.name ?? i.name ?? '';
+        return `${i.quantity}x ${name}${i.notes ? ` (${i.notes})` : ''}`;
+      }),
+    };
+  }
 
   private async getPrinter(category: string) {
     return this.printerRepo.findByCategory(category);
@@ -90,8 +126,9 @@ export class PrintingService {
           return;
         }
         const ticket = this.buildOrderTicket(comanda, catItems, cat, template.config);
-        await this.escPos.send(printer.ip, printer.port, ticket);
-        this.logger.log(`Pedido impresso em ${cat} (${printer.ip})`);
+        if (await this.deliver(printer, ticket, this.jobContext('Pedido', comanda, catItems))) {
+          this.logger.log(`Pedido impresso em ${cat} (${printer.ip})`);
+        }
       }),
     );
   }
@@ -109,15 +146,17 @@ export class PrintingService {
     const receiptTemplate = await this.getTemplate('receipt');
     if (receiptTemplate.enabled) {
       const ticket = this.buildReceiptTicket(comanda, payments, total, receiptTemplate.config);
-      await this.escPos.send(printer.ip, printer.port, ticket);
-      this.logger.log(`Recibo impresso (${printer.ip})`);
+      if (await this.deliver(printer, ticket, this.jobContext('Recibo', comanda))) {
+        this.logger.log(`Recibo impresso (${printer.ip})`);
+      }
     }
 
     const fiscalTemplate = await this.getTemplate('fiscal');
     if (fiscalTemplate.enabled) {
       const fiscalTicket = this.buildFiscalTicket(comanda, payments, total, fiscalTemplate.config);
-      await this.escPos.send(printer.ip, printer.port, fiscalTicket);
-      this.logger.log(`Cupom fiscal impresso (${printer.ip})`);
+      if (await this.deliver(printer, fiscalTicket, this.jobContext('Cupom', comanda))) {
+        this.logger.log(`Cupom fiscal impresso (${printer.ip})`);
+      }
     }
   }
 
@@ -144,8 +183,9 @@ export class PrintingService {
     const printer = await this.getPrinter('cashier');
     if (!printer || !printer.enabled) throw new Error(`Impressora 'cashier' não configurada ou desativada`);
     const ticket = this.buildMergeReceiptTicket(table, snapshot, merged);
-    await this.escPos.send(printer.ip, printer.port, ticket);
-    this.logger.log(`Comprovante de junção impresso (${printer.ip})`);
+    if (await this.deliver(printer, ticket, this.jobContext('Comprovante de junção de mesas', { ...merged, table }))) {
+      this.logger.log(`Comprovante de junção impresso (${printer.ip})`);
+    }
   }
 
   async printTest(category: string, printer: { ip: string; port: number; label?: string | null }) {

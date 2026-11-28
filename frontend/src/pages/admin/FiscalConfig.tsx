@@ -14,6 +14,8 @@ export default function FiscalConfig() {
   const [toggling, setToggling] = useState(false);
   const [err, setErr]         = useState('');
   const [ok, setOk]           = useState('');
+  const [testing, setTesting] = useState(false);
+  const [test, setTest]       = useState<{ ok: boolean; mensagem: string; at: Date } | null>(null);
 
   function apply(o: FiscalOverview) { setData(o); setForm(o.settings); }
 
@@ -41,6 +43,16 @@ export default function FiscalConfig() {
   }
 
   const tokenOk = data.token.ambienteAtivoConfigurado;
+  const ambienteNaoSalvo = form.ambiente !== data.settings.ambiente;
+
+  async function testConnection() {
+    setTesting(true); setTest(null);
+    try {
+      const r = await fiscalApi.testConnection();
+      setTest({ ok: r.ok, mensagem: r.mensagem, at: new Date() });
+    } catch (e: any) { setTest({ ok: false, mensagem: e.message, at: new Date() }); }
+    finally { setTesting(false); }
+  }
 
   return (
     <div>
@@ -95,8 +107,21 @@ export default function FiscalConfig() {
         </div>
         <p style={{ margin:'0', fontSize:12, color: tokenOk ? '#888' : BRAND.red }}>
           Os tokens ficam apenas no servidor: <code>FOCUS_NFE_TOKEN_HOMOLOGACAO</code> e <code>FOCUS_NFE_TOKEN_PRODUCAO</code> no <code>.env</code> do backend
-          (reinicie o backend após alterar). Eles nunca são exibidos aqui.
+          (recrie o container do backend após alterar). Eles nunca são exibidos aqui.
         </p>
+
+        <div style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap', marginTop:14, paddingTop:14, borderTop:'1px solid #f0f0f0' }}>
+          <Btn small variant="ghost" onClick={testConnection} disabled={testing || ambienteNaoSalvo}>
+            {testing ? 'Testando...' : `Testar conexão (${data.settings.ambiente === 'producao' ? 'produção' : 'homologação'})`}
+          </Btn>
+          {ambienteNaoSalvo && <span style={{ fontSize:12, color:'#888' }}>Salve o ambiente escolhido para testá-lo.</span>}
+          {test && !ambienteNaoSalvo && (
+            <span role="status" style={{ fontSize:13, fontWeight:700, color: test.ok ? BRAND.green : BRAND.red }}>
+              {test.ok ? '✓' : '✕'} {test.mensagem}
+              <span style={{ fontWeight:400, color:'#aaa', marginLeft:6 }}>({test.at.toLocaleTimeString('pt-BR')})</span>
+            </span>
+          )}
+        </div>
         {form.ambiente === 'producao' && (
           <p style={{ margin:'8px 0 0', fontSize:12, color:BRAND.red, fontWeight:700 }}>
             Produção: as notas emitidas têm valor fiscal real.

@@ -263,6 +263,17 @@ export const paymentMethodsApi = {
 };
 
 // ── Modelos de Impressão ────────────────────────────────────────────────────────
+// ── Impressoras (Admin > Configurações > Impressoras) ─────────────────────────
+export type PrinterRow = { category: string; name: string; configured: boolean; ip: string; port: number; label: string; enabled: boolean };
+
+export const printersApi = {
+  list: () => http.get('/print/printers') as unknown as Promise<PrinterRow[]>,
+  save: (category: string, d: { ip: string; port: number; label: string; enabled: boolean }) => http.put(`/print/printers/${category}`, d),
+  /** Imprime um cupom de teste; com ip/port testa um endereço ainda não salvo. */
+  test: (category: string, d?: { ip: string; port: number }) =>
+    http.post(`/print/test/${category}`, d ?? {}, { timeout: 20_000 }) as unknown as Promise<{ ok: boolean; message?: string; error?: string }>,
+};
+
 export const printTemplatesApi = {
   list:   () => http.get('/print-templates'),
   get:    (type: string) => http.get(`/print-templates/${type}`),
@@ -520,6 +531,8 @@ const SLOW = { timeout: 90_000 }; // emissão é síncrona na SEFAZ
 export const fiscalApi = {
   status:   () => http.get('/fiscal/status') as unknown as Promise<{ enabled: boolean }>,
   overview: () => http.get('/fiscal/settings') as unknown as Promise<FiscalOverview>,
+  /** Valida o token do ambiente salvo junto à Focus NFe (não emite nada). */
+  testConnection: () => http.post('/fiscal/test-connection', {}, { timeout: 30_000 }) as unknown as Promise<{ ok: boolean; mensagem: string; ambiente: string; baseUrl: string; httpStatus: number | null }>,
   saveSettings: (settings: Partial<FiscalSettings>) => http.put('/fiscal/settings', { settings }) as unknown as Promise<FiscalOverview>,
   setEnabled:   (enabled: boolean) => http.put('/fiscal/enabled', { enabled }) as unknown as Promise<{ enabled: boolean }>,
 

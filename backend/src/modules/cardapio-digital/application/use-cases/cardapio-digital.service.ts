@@ -1,5 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
+import { RedisService } from '@/shared/infrastructure/cache/redis.service';
+import { WEBSOCKET_PUBLISHER_PORT, WebSocketPublisherPort } from '@/shared/application/contracts/websocket-publisher.port';
+import { PrintingService } from '@/modules/ponto-de-venda/application/use-cases/printing.service';
+import { OrdersService } from '@/modules/ponto-de-venda/application/use-cases/orders.service';
 import { uuidv7 } from 'uuidv7';
 import { CardapioDigitalSettingsService } from './cardapio-digital-settings.service';
 
@@ -21,9 +25,15 @@ function orderGroups(groups: any[], order: string[]): any[] {
 
 @Injectable()
 export class CardapioDigitalService {
+  private readonly logger = new Logger(CardapioDigitalService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: CardapioDigitalSettingsService,
+    private readonly printing: PrintingService,
+    private readonly orders: OrdersService,
+    private readonly redis: RedisService,
+    @Inject(WEBSOCKET_PUBLISHER_PORT) private readonly wsPublisher: WebSocketPublisherPort,
   ) {}
 
   // ── GET /cardapio/menu ────────────────────────────────────────────────────
@@ -158,6 +168,12 @@ export class CardapioDigitalService {
       })),
     });
 
+    if (table) {
+      await this.prisma.table.update({ where: { id: table.id }, data: { status: 'OCCUPIED' as any } });
+      await this.redis.invalidateTables();
+    }
+
+    await this.dispatchToKitchen(comandaId, enrichedItems.map((i) => i.id), 'created');
     return this.getComanda(comandaId);
   }
 
@@ -219,7 +235,42 @@ export class CardapioDigitalService {
       })),
     });
 
+    await this.dispatchToKitchen(token, toInsert.map((i) => i.id), 'updated');
     return this.getComanda(token);
+  }
+
+  // ── Envio para produção ───────────────────────────────────────────────────
+
+  // Mesmo efeito de OrdersService.addItems para pedidos do PDV: imprime nas
+  // impressoras de produção (cozinha/bar/... conforme printCategories), marca
+  // os itens como SENT, passa a comanda para PREPARING e avisa os terminais
+  // via WebSocket. Falha de impressão não derruba o pedido do cliente.
+  private async dispatchToKitchen(comandaId: string, itemIds: string[], event: 'created' | 'updated') {
+    const comanda = await this.prisma.comanda.update({
+      where:   { id: comandaId },
+      data:    { status: 'PREPARING' as any },
+      include: { table: true, user: { select: { id: true, name: true } } },
+    });
+    const items = await this.prisma.comandaItem.findMany({
+      where:   { id: { in: itemIds } },
+      include: { menuItem: true },
+    });
+
+    this.printing.printOrderItems(comanda, items).catch((err) =>
+      this.logger.warn(`Falha ao imprimir pedido do cardápio digital (comanda ${comandaId}): ${err.message}`),
+    );
+    await this.prisma.comandaItem.updateMany({
+      where: { id: { in: itemIds } },
+      data:  { status: 'SENT' as any, sentAt: new Date() },
+    });
+
+    try {
+      const enriched = await this.orders.getComanda(comandaId);
+      if (event === 'created') this.wsPublisher.emitComandaCreated(enriched);
+      else this.wsPublisher.emitComandaUpdated(enriched);
+    } catch (err: any) {
+      this.logger.warn(`Falha ao notificar terminais (comanda ${comandaId}): ${err.message}`);
+    }
   }
 
   // ── Helper ────────────────────────────────────────────────────────────────

@@ -9,4 +9,16 @@ export class PrismaPrinterRepository implements PrinterRepositoryPort {
   async findByCategory(category: string) {
     return this.prisma.printer.findUnique({ where: { category } });
   }
+
+  async findAll() {
+    return this.prisma.printer.findMany({ orderBy: { category: 'asc' } });
+  }
+
+  async upsert(category: string, data: { ip: string; port: number; label: string | null; enabled: boolean }) {
+    return this.prisma.printer.upsert({
+      where:  { category },
+      update: data,
+      create: { category, ...data },
+    });
+  }
 }

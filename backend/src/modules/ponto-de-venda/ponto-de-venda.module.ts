@@ -19,6 +19,7 @@ import { PAYMENT_METHOD_REPOSITORY_PORT } from './domain/repositories/payment-me
 // Application — Contracts (tokens)
 import { COMANDA_EVENT_PUBLISHER_PORT }   from './application/contracts/comanda-event-publisher.port';
 import { ESC_POS_CLIENT_PORT }            from './application/contracts/esc-pos-client.port';
+import { PRINT_FAILURE_NOTIFIER_PORT }    from './application/contracts/print-failure-notifier.port';
 import { IMAGE_PROCESSOR_PORT }           from './application/contracts/image-processor.port';
 
 // Application — Use Cases (Services)
@@ -33,6 +34,8 @@ import { PrintingService }       from './application/use-cases/printing.service'
 import { PrintTemplatesService } from './application/use-cases/print-templates.service';
 import { ReasonsService }        from './application/use-cases/reasons.service';
 import { GarconsService }        from './application/use-cases/garcons.service';
+import { PrintersService }       from './application/use-cases/printers.service';
+import { PrintRetryQueueService } from './application/use-cases/print-retry-queue.service';
 import { PaymentMethodsService } from './application/use-cases/payment-methods.service';
 
 // Infrastructure — Repository Adapters
@@ -52,6 +55,7 @@ import { PrismaPaymentMethodRepository } from './infrastructure/repositories/pri
 // Infrastructure — Publishers & API Clients
 import { NatsComandaPublisher } from './infrastructure/publishers/nats-comanda.publisher';
 import { TcpEscPosClient }      from './infrastructure/api-clients/tcp-esc-pos.client';
+import { BodogamiBotWebhookNotifier } from './infrastructure/api-clients/bodogami-bot-webhook.notifier';
 import { SharpImageProcessor }  from './infrastructure/api-clients/sharp-image.processor';
 
 // Controllers
@@ -98,6 +102,8 @@ import { PaymentMethodsController } from '@/runtimes/api/controllers/payment-met
     ReasonsService,
     GarconsService,
     PaymentMethodsService,
+    PrintersService,
+    PrintRetryQueueService,
 
     // Repository Port → Adapter bindings
     { provide: MENU_REPOSITORY_PORT,           useClass: PrismaMenuRepository },
@@ -116,6 +122,7 @@ import { PaymentMethodsController } from '@/runtimes/api/controllers/payment-met
     // Publisher and API Client Port → Adapter bindings
     { provide: COMANDA_EVENT_PUBLISHER_PORT,   useClass: NatsComandaPublisher },
     { provide: ESC_POS_CLIENT_PORT,            useClass: TcpEscPosClient },
+    { provide: PRINT_FAILURE_NOTIFIER_PORT,    useClass: BodogamiBotWebhookNotifier },
     { provide: IMAGE_PROCESSOR_PORT,           useClass: SharpImageProcessor },
   ],
   exports: [

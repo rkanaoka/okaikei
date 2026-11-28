@@ -1,20 +1,45 @@
-import { Controller, Post, Body, Get, Param } from '@nestjs/common';
+import { Controller, Post, Put, Body, Get, Param, UseGuards } from '@nestjs/common';
 import { PrintingService } from '@/modules/ponto-de-venda/application/use-cases/printing.service';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
+import { PrintersService } from '@/modules/ponto-de-venda/application/use-cases/printers.service';
+import { PrintRetryQueueService } from '@/modules/ponto-de-venda/application/use-cases/print-retry-queue.service';
+import { JwtAuthGuard } from '@/modules/auth/infrastructure/guards/jwt-auth.guard';
+import { PermissionsGuard, RequirePermission } from '@/modules/auth/infrastructure/guards/permissions.guard';
 
 @Controller('print')
 export class PrintingController {
   constructor(
     private readonly printing: PrintingService,
     private readonly prisma: PrismaService,
+    private readonly printers: PrintersService,
+    private readonly retryQueue: PrintRetryQueueService,
   ) {}
+
+  // ── Cadastro (Admin > Configurações > Impressoras) ─────────────────────────
+  @Get('printers')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  listPrinters() {
+    return this.printers.list();
+  }
+
+  @Put('printers/:category')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  savePrinter(@Param('category') category: string, @Body() body: { ip?: string; port?: number; label?: string | null; enabled?: boolean }) {
+    return this.printers.save(category, body);
+  }
 
   // ── Teste de impressora ────────────────────────────────────────────────────
   // POST /api/print/test/:category   (category: kitchen | bar | cashier)
+  // Body opcional { ip, port }: testa um endereço ainda não salvo (tela de Impressoras).
   @Post('test/:category')
-  async test(@Param('category') category: string) {
-    const printer = await this.prisma.printer.findUnique({ where: { category } });
-    if (!printer) return { ok: false, error: `Impressora '${category}' não encontrada no banco.` };
+  async test(@Param('category') category: string, @Body() body?: { ip?: string; port?: number }) {
+    const saved = await this.prisma.printer.findUnique({ where: { category } });
+    const printer = body?.ip
+      ? { ip: body.ip.trim(), port: Number(body.port) || 9100, label: saved?.label ?? category, enabled: true }
+      : saved;
+    if (!printer) return { ok: false, error: `Impressora '${category}' não cadastrada — configure em Admin > Configurações > Impressoras.` };
     if (!printer.enabled) return { ok: false, error: `Impressora '${category}' está desativada.` };
 
     try {
@@ -23,6 +48,15 @@ export class PrintingController {
     } catch (e: any) {
       return { ok: false, error: e.message };
     }
+  }
+
+  // ── Fila de contingência ───────────────────────────────────────────────────
+  // GET /api/print/retry-queue — reimpressões pendentes e últimas falhas definitivas
+  @Get('retry-queue')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  retryQueueStatus() {
+    return this.retryQueue.status();
   }
 
   // ── Status das impressoras ─────────────────────────────────────────────────

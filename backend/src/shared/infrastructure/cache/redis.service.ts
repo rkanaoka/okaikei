@@ -46,6 +46,37 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     await this.client.del(key);
   }
 
+  // ── Sorted set (filas com agendamento por timestamp no score) ──────────────
+
+  async zadd(key: string, score: number, member: string): Promise<void> {
+    await this.client.zadd(key, score, member);
+  }
+
+  /** Membros com score <= maxScore (ex.: jobs vencidos), em ordem crescente. */
+  zrangeDue(key: string, maxScore: number, limit = 20): Promise<string[]> {
+    return this.client.zrangebyscore(key, '-inf', maxScore, 'LIMIT', 0, limit);
+  }
+
+  /** Remove o membro; retorna 1 se removeu (usado como "claim" atômico do job). */
+  zrem(key: string, member: string): Promise<number> {
+    return this.client.zrem(key, member);
+  }
+
+  zcard(key: string): Promise<number> {
+    return this.client.zcard(key);
+  }
+
+  /** Empilha no início de uma lista mantendo no máximo `max` itens. */
+  async lpushCapped(key: string, value: any, max: number): Promise<void> {
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+    await this.client.multi().lpush(key, serialized).ltrim(key, 0, max - 1).exec();
+  }
+
+  async lrange<T = any>(key: string, start = 0, stop = -1): Promise<T[]> {
+    const raw = await this.client.lrange(key, start, stop);
+    return raw.map((r) => { try { return JSON.parse(r) as T; } catch { return r as any; } });
+  }
+
   async invalidatePattern(pattern: string): Promise<void> {
     const keys = await this.client.keys(pattern);
     if (keys.length > 0) await this.client.del(...keys);

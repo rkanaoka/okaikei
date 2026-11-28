@@ -33,6 +33,7 @@ import FiscalModelos        from './admin/FiscalModelos';
 import FiscalItens          from './admin/FiscalItens';
 import FiscalNotas          from './admin/FiscalNotas';
 import CardapioDigital      from './admin/CardapioDigital';
+import Impressoras          from './admin/Impressoras';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type SectionId =
@@ -44,7 +45,7 @@ type SectionId =
   | 'estoque-itens' | 'estoque-categorias' | 'estoque-fornecedores' | 'estoque-etiquetas' | 'estoque-codigo-barras'
   | 'fiscal-config' | 'fiscal-modelos' | 'fiscal-itens' | 'fiscal-notas'
   | 'config-loja'    | 'config-horarios'
-  | 'config-cancelamento' | 'config-desconto' | 'config-impressao' | 'config-usuarios' | 'config-garcons' | 'config-mesas';
+  | 'config-cancelamento' | 'config-desconto' | 'config-impressao' | 'config-usuarios' | 'config-garcons' | 'config-mesas' | 'config-impressoras';
 
 // Chave de permissão de cada entrada de topo — ver frontend/src/pages/admin/permissions.ts
 const NAV: Array<
@@ -93,6 +94,7 @@ const NAV: Array<
     { id:'config-horarios',      label:'Horários de funcionamento' },
     { id:'config-cancelamento',  label:'Motivos de cancelamento' },
     { id:'config-desconto',      label:'Motivos de desconto' },
+    { id:'config-impressoras',   label:'Impressoras' },
     { id:'config-impressao',     label:'Modelos de impressão' },
     { id:'config-usuarios',      label:'Usuários' },
     { id:'config-garcons',       label:'Garçons' },
@@ -166,6 +168,7 @@ function renderSection(id: SectionId) {
     case 'config-usuarios':     return <Usuarios />;
     case 'config-garcons':      return <Garcons />;
     case 'config-mesas':        return <MesasComandas />;
+    case 'config-impressoras':  return <Impressoras />;
     default:                    return <Dashboard />;
   }
 }

@@ -230,6 +230,46 @@ export class NfceService {
     return { mensagem: res.data?.mensagem ?? 'Os emails serão enviados em breve.' };
   }
 
+  // ── Teste de conexão (Admin > Fiscal > Configuração) ─────────────────────
+
+  /**
+   * Valida o token do ambiente ativo com uma chamada autenticada e inofensiva: consulta
+   * uma referência que não existe. Token aceito → a Focus responde 404 (não encontrado);
+   * token inválido → 401; token sem permissão para NFC-e/CNPJ → 403. Não emite nada e
+   * funciona com o módulo fiscal ainda desligado (para testar antes de ativar).
+   */
+  async testConnection(actor: string) {
+    const s = await this.settings.getSettings();
+    const res = await this.focus.consultar(`bodogamitesteconexao${Date.now()}`);
+    const base = { ambiente: s.ambiente, baseUrl: this.settings.baseUrl(s.ambiente), httpStatus: res.httpStatus };
+
+    let result: { ok: boolean; mensagem: string };
+    switch (res.kind) {
+      case 'not_found':
+      case 'none':
+        result = { ok: true, mensagem: `Conexão OK: o token de ${s.ambiente === 'producao' ? 'produção' : 'homologação'} foi aceito pela Focus NFe.` };
+        break;
+      case 'config':
+        result = { ok: false, mensagem: `Token de ${s.ambiente === 'producao' ? 'produção' : 'homologação'} não configurado no .env do servidor.` };
+        break;
+      case 'auth':
+        result = { ok: false, mensagem: 'Token recusado pela Focus NFe (HTTP 401). Confira se copiou o token completo e do ambiente certo.' };
+        break;
+      case 'forbidden':
+        result = { ok: false, mensagem: `Token aceito, mas sem permissão (HTTP 403): ${res.mensagem ?? 'verifique na Focus se a empresa tem NFC-e habilitada neste ambiente.'}` };
+        break;
+      case 'timeout':
+      case 'network':
+        result = { ok: false, mensagem: `O servidor não conseguiu falar com a Focus NFe (${res.mensagem ?? res.codigo ?? 'falha de rede'}). Verifique a internet/DNS do servidor.` };
+        break;
+      default:
+        result = { ok: false, mensagem: `Resposta inesperada da Focus NFe (HTTP ${res.httpStatus ?? '—'}): ${res.mensagem ?? res.codigo ?? 'sem detalhes'}` };
+    }
+
+    await this.audit.log({ action: 'TEST_CONNECTION', actor, success: result.ok, httpStatus: res.httpStatus, detail: { ambiente: s.ambiente, kind: res.kind } });
+    return { ...base, ...result };
+  }
+
   // ── Consultas locais ─────────────────────────────────────────────────────
 
   async list(filter: { status?: string; comandaId?: string; from?: string; to?: string; numero?: string; destinatario?: string; limit?: number }) {
@@ -353,17 +393,18 @@ export class NfceService {
     const wasAuthorized = doc.status === 'AUTORIZADO';
     const patch: Record<string, any> = {
       status, errorMessage,
-      focusStatus: d.status ?? doc.focusStatus,
-      statusSefaz: d.status_sefaz ?? doc.statusSefaz,
+      // Campos VARCHAR: valores da Focus são ajustados ao tamanho da coluna (ver fit/chaveDigits)
+      focusStatus: fit(d.status, 40) ?? doc.focusStatus,
+      statusSefaz: fit(d.status_sefaz, 10) ?? doc.statusSefaz,
       mensagemSefaz: d.mensagem_sefaz ?? (res.ok ? doc.mensagemSefaz : (res.mensagem ?? doc.mensagemSefaz)),
-      chaveNfe: d.chave_nfe ?? doc.chaveNfe,
-      numero: d.numero != null ? String(d.numero) : doc.numero,
-      serie: d.serie != null ? String(d.serie) : doc.serie,
+      chaveNfe: chaveDigits(d.chave_nfe) ?? doc.chaveNfe,
+      numero: d.numero != null ? fit(d.numero, 15) : doc.numero,
+      serie: d.serie != null ? fit(d.serie, 5) : doc.serie,
       qrcodeUrl: d.qrcode_url ?? doc.qrcodeUrl,
       urlConsultaNf: d.url_consulta_nf ?? doc.urlConsultaNf,
       caminhoXml: d.caminho_xml_nota_fiscal ?? doc.caminhoXml,
       caminhoDanfe: d.caminho_danfe ?? doc.caminhoDanfe,
-      protocolo: d.protocolo_nota_fiscal?.numero_protocolo ?? (status === 'AUTORIZADO' ? d.numero_protocolo : undefined) ?? doc.protocolo,
+      protocolo: fit(d.protocolo_nota_fiscal?.numero_protocolo ?? (status === 'AUTORIZADO' ? d.numero_protocolo : undefined), 30) ?? doc.protocolo,
     };
     if (res.data) patch.responsePayload = res.data;
     const updated = await this.repo.updateDocument(doc.id, patch);
@@ -412,4 +453,21 @@ function parseDayBoundary(value: string | undefined, edge: 'start' | 'end'): Dat
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) throw new BadRequestException('Data inválida');
   return d;
+}
+
+/**
+ * A Focus devolve a chave de acesso com prefixo ("NFe" + 44 dígitos = 47 caracteres);
+ * a coluna guarda só os 44 dígitos, que é a chave oficial (impressão/consulta usam os dígitos).
+ */
+function chaveDigits(value: unknown): string | null {
+  if (value == null) return null;
+  const digits = String(value).replace(/\D/g, '');
+  return digits ? digits.slice(-44) : null;
+}
+
+/** Converte para texto e corta no tamanho da coluna VARCHAR, para um valor inesperado não derrubar a gravação. */
+function fit(value: unknown, max: number): string | null {
+  if (value == null) return null;
+  const s = String(value);
+  return s.length > max ? s.slice(0, max) : s;
 }
