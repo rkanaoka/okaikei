@@ -6,6 +6,7 @@ import {
   NfePreviewResult, NfeItemPreview, NfeItemConfirmacao,
 } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, TableHead, ModalShell, Field, inputStyle } from './shared';
+import CurrencyInput from '@/components/CurrencyInput';
 
 // ── Helpers de exibição ──────────────────────────────────────────────────────
 
@@ -638,8 +639,8 @@ function FornecedorItensSection({ insumo, fornecedores, unidadesDaBase, unidades
             </Field>
           )}
           <Field label="Último preço pago (opcional)">
-            <input style={inputStyle} type="number" step="0.01" value={form.ultimoPrecoUnitario}
-              onChange={e => setForm({ ...form, ultimoPrecoUnitario: e.target.value })} />
+            <CurrencyInput style={inputStyle} value={form.ultimoPrecoUnitario}
+              onChange={v => setForm({ ...form, ultimoPrecoUnitario: v })} />
           </Field>
           {err && <p style={{ color: BRAND.red, fontSize: 13, margin: '8px 0 0' }}>{err}</p>}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>
@@ -706,7 +707,7 @@ function EntradaManualSection({ insumo, onChanged }: { insumo: InsumoRow; onChan
               <input style={inputStyle} type="number" step="0.001" value={quantidade} onChange={e => setQuantidade(e.target.value)} />
             </Field>
             <Field label="Preço unitário (opcional)">
-              <input style={inputStyle} type="number" step="0.01" value={precoUnitario} onChange={e => setPrecoUnitario(e.target.value)} />
+              <CurrencyInput style={inputStyle} value={precoUnitario} onChange={setPrecoUnitario} />
             </Field>
           </div>
           <Field label="Observação (opcional)">

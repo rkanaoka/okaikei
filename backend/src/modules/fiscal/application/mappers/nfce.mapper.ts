@@ -116,14 +116,23 @@ export class NfceMapper {
           derived.icms_valor_st = money(Math.max(0, bcSt * aliqSt / 100 - icmsProprio));
         }
       }
+      // ICMS efetivo (CST 60 / CSOSN 500): BC efetiva = valor × (1 − redução); ICMS efetivo = BC × alíquota efetiva
+      if (['60', '500'].includes(st) && num('icms_aliquota_efetiva') !== undefined) {
+        const bcEfet = round2(net * (1 - (num('icms_reducao_base_calculo_efetiva') ?? 0) / 100));
+        derived.icms_base_calculo_efetiva = money(bcEfet);
+        derived.icms_valor_efetivo = money(bcEfet * (num('icms_aliquota_efetiva') as number) / 100);
+      }
       if (['101', '201'].includes(st) && num('icms_aliquota_credito_simples') !== undefined) {
         derived.icms_valor_credito_simples = money(net * (num('icms_aliquota_credito_simples') as number) / 100);
       }
+      // Exclusão do ICMS da base do PIS/COFINS (opção por CFOP no modelo fiscal): desconta o ICMS
+      // próprio destacado. Sem ICMS destacado (ex.: Simples Nacional) a base não muda.
+      const basePisCofins = extra.interno_excluir_icms_base_pis_cofins === true ? round2(Math.max(0, net - icmsProprio)) : net;
       for (const [tag, cst] of [['pis', data.pisSituacao], ['cofins', data.cofinsSituacao]] as const) {
         const a = num(`${tag}_aliquota_porcentual`);
         if ((cst === '01' || cst === '02') && a !== undefined) {
-          derived[`${tag}_base_calculo`] = money(net);
-          derived[`${tag}_valor`] = money(net * a / 100);
+          derived[`${tag}_base_calculo`] = money(basePisCofins);
+          derived[`${tag}_valor`] = money(basePisCofins * a / 100);
         }
       }
 
@@ -158,8 +167,10 @@ export class NfceMapper {
         ...(desconto > 0 ? { valor_desconto: desconto } : {}),
         ...(outras > 0 ? { valor_outras_despesas: outras } : {}),
       };
+      // Campos internos (IPI, parâmetros de cálculo) nunca vão para a Focus — a NFC-e não aceita IPI.
+      const sendable = Object.fromEntries(Object.entries(extra).filter(([k]) => !k.startsWith('interno_')));
       // Ordem: derivados < extras do cadastro < campos controlados pelo mapper.
-      return stripUndefined({ ...derived, ...extra, ...core });
+      return stripUndefined({ ...derived, ...sendable, ...core });
     });
 
     const formas = payments.map((p) => {

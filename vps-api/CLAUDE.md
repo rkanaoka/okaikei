@@ -24,7 +24,9 @@ Gateway público Fastify que roda na VPS do Bodogami.
 |--------|-----------------------------|------------------------------------------------------|
 | GET    | `/api/menu`                 | Cardápio completo `{ categories, items }`            |
 | GET    | `/api/menu/categories`      | Só as categorias                                     |
-| POST   | `/api/pedidos`              | Cria pedido; body: `{ customerName, tableNumber, items }` |
+| GET    | `/api/menu/images/:id?v=&size=sm` | Foto do item (sem rate limit; `sm` = 320px p/ cards). Cache 1 ano (URL versionada) |
+| POST   | `/api/mesa/acesso`          | QR permanente da mesa → código de acesso temporário `{ code, label, expiresAt }` (padrão 15h) |
+| POST   | `/api/pedidos`              | Cria pedido; body: `{ customerName, tableToken (código de acesso), items }` (`tableId`/`tableNumber` legados) |
 | GET    | `/api/pedidos/:token`       | Status da comanda                                    |
 | POST   | `/api/pedidos/:token/items` | Adiciona itens a uma comanda existente               |
 
@@ -40,20 +42,28 @@ Todas as chamadas enviam `x-api-key: LOCAL_API_KEY`.
 
 | Método | Caminho                                  | Descrição              |
 |--------|------------------------------------------|------------------------|
-| GET    | `{LOCAL_BACKEND_URL}/cardapio/menu`      | Busca cardápio         |
+| GET    | `{LOCAL_BACKEND_URL}/cardapio/menu`      | Busca cardápio (fotos só como URL)  |
+| GET    | `{LOCAL_BACKEND_URL}/cardapio/images/:id?size=sm\|lg` | Foto em binário (sm gerada com sharp) |
+| POST   | `{LOCAL_BACKEND_URL}/cardapio/mesa/acesso` | Gera o código de acesso da mesa |
 | POST   | `{LOCAL_BACKEND_URL}/cardapio/pedido`    | Cria pedido            |
 | GET    | `{LOCAL_BACKEND_URL}/cardapio/comanda/:token`        | Consulta comanda       |
 | POST   | `{LOCAL_BACKEND_URL}/cardapio/comanda/:token/items`  | Adiciona itens         |
 
-## Fluxo de cache
+## Fluxo de cache (stale-while-revalidate)
 
 ```
-Início              → fetchAndCacheMenu() (uma vez imediata)
-A cada TTL segundos → fetchAndCacheMenu() (setInterval)
-GET /api/menu       → cache hit → retorna Redis
-                    → cache miss → busca backend local → salva Redis → retorna
-POST /internal/cache/refresh → invalida + rebusca imediatamente
+Snapshot do cardápio { body, etag, fetchedAt } no Redis SEM expiração + cópia em memória.
+Início / a cada TTL → refreshMenu() (busca única: requisições simultâneas compartilham a mesma)
+                    → falhou? mantém o snapshot anterior (restaurante offline não derruba o app)
+GET /api/menu       → serve o snapshot na hora; se mais velho que o TTL, atualiza em 2º plano
+                    → If-None-Match == ETag → 304 vazio
+                    → resposta comprimida (br/gzip) via @fastify/compress
+GET /api/menu/images/:id → Redis (30 dias) → senão busca única no restaurante → Redis
+POST /internal/cache/refresh → refreshMenu() imediato
 ```
+
+Antes, o cardápio ia com as fotos em base64 (5,9 MB sem compressão) e a chave do Redis
+expirava junto com o intervalo de refresh, abrindo janelas de cache vazio. Hoje: ~14 KB (br).
 
 ## Estrutura de arquivos
 
@@ -61,11 +71,11 @@ POST /internal/cache/refresh → invalida + rebusca imediatamente
 vps-api/
   src/
     config.ts          # Lê variáveis de ambiente com defaults
-    cache.ts           # Cliente Redis (ioredis) — getMenu / setMenu / invalidate
-    sync.ts            # fetchAndCacheMenu + startSyncInterval
+    cache.ts           # Redis: snapshot do cardápio (SWR) + cache das fotos
+    sync.ts            # refreshMenu (busca única) / resolveMenu (SWR) / startSyncInterval
     local-api.ts       # Cliente axios → backend local
     routes/
-      menu.ts          # GET /api/menu, GET /api/menu/categories
+      menu.ts          # GET /api/menu (ETag), /api/menu/categories, /api/menu/images/:id
       pedidos.ts       # POST/GET /api/pedidos, POST /api/pedidos/:token/items
       internal.ts      # POST /internal/cache/refresh
     index.ts           # Bootstrap Fastify + registro de plugins + listen

@@ -75,7 +75,13 @@ export default function MenuPage({ view = 'menu' }: { view?: 'menu' | 'favorites
 
   const session = getSession();
   const qrTable = getQrTable();
-  const tableLabel = qrTable?.label || tableDisplay(session?.tableNumber);
+  // Com comanda aberta vale a mesa da comanda (o atendente pode tê-la trocado); senão, a do QR
+  const qrActive = !!qrTable && !qrTable.invalid && !(qrTable.code && qrTable.expiresAt && new Date(qrTable.expiresAt).getTime() <= Date.now());
+  const tableLabel = (session?.tableNumber ? tableDisplay(session.tableNumber) : '') || (qrActive ? qrTable!.label : '') || '';
+  // Escaneou o QR de outra mesa com comanda em andamento: novos itens continuam indo para a
+  // comanda da mesa original — a troca de mesa é feita pelo atendente no Caixa.
+  const otherTable = !!(session?.tableNumber && qrActive && qrTable?.label
+    && tableDisplay(session.tableNumber).toLowerCase() !== qrTable.label.toLowerCase());
 
   const tabsWrapRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -358,6 +364,13 @@ export default function MenuPage({ view = 'menu' }: { view?: 'menu' | 'favorites
           />
         </button>
       </header>
+
+      {otherTable && (
+        <div role="status" style={{ margin: '10px 16px 0', background: '#FFF4E5', border: '1px solid #FFD8A8', borderRadius: 14, padding: '10px 14px', fontSize: 13, color: '#8A4B00', lineHeight: 1.45 }}>
+          Sua comanda está na <b>{tableDisplay(session!.tableNumber)}</b>. Os pedidos continuam indo para ela —
+          se você mudou para a {qrTable!.label}, chame o atendente para trocar a mesa.
+        </div>
+      )}
 
       {view === 'favorites' && (
         <div style={{ padding: '18px 16px 0' }}>

@@ -1,10 +1,12 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
+import compress from '@fastify/compress';
+import { constants as zlibConstants } from 'zlib';
 import { config } from './config';
 import { getRedisClient } from './cache';
 import { startSyncInterval } from './sync';
-import { menuRoutes } from './routes/menu';
+import { menuRoutes, menuImageRoutes } from './routes/menu';
 import { pedidosRoutes } from './routes/pedidos';
 import { internalRoutes } from './routes/internal';
 
@@ -13,6 +15,16 @@ async function bootstrap() {
 
   // CORS — open for the public cardapio-app
   await app.register(cors, { origin: '*' });
+
+  // Compressão (br/gzip) das respostas JSON — o Traefik da Hostinger não comprime.
+  // Imagens (webp/jpeg) já são comprimidas e o plugin as ignora pelo content-type.
+  await app.register(compress, {
+    global: true,
+    threshold: 1024,
+    encodings: ['br', 'gzip'],
+    // Nível 5: ~mesmo tamanho do máximo (11) para JSON, com uma fração da CPU
+    brotliOptions: { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } },
+  });
 
   // Rate limiting — applied only to /api/* routes
   await app.register(rateLimit, {
@@ -43,6 +55,9 @@ async function bootstrap() {
     await publicScope.register(menuRoutes);
     await publicScope.register(pedidosRoutes);
   });
+
+  // Fotos do cardápio — fora do rate limit (uma visita carrega dezenas de fotos)
+  await app.register(menuImageRoutes);
 
   // Private internal routes — no rate limiting
   await app.register(internalRoutes);

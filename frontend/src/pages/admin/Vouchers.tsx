@@ -239,7 +239,7 @@ export default function Vouchers() {
                 ) : (
                   <CurrencyInput value={form.amount}
                     onChange={v => setForm({ ...form, amount:v })}
-                    placeholder="100.00" style={inputStyle} />
+                    placeholder="100,00" style={inputStyle} />
                 )}
               </div>
               <div style={{ flex:1 }}>

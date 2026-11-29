@@ -11,6 +11,16 @@ interface Props {
   style?: React.CSSProperties;
 }
 
+/**
+ * Fotos servidas pela VPS (/api/menu/images/…) existem em dois tamanhos: 'sm' (320px)
+ * para cards e miniaturas e a original (800px) para o detalhe — evita baixar 800px
+ * para exibir um círculo de 112px.
+ */
+function sizedSrc(src: string, displaySize: number): string {
+  if (!src.startsWith('/api/menu/images/') || displaySize > 160) return src;
+  return `${src}${src.includes('?') ? '&' : '?'}size=sm`;
+}
+
 /** Foto circular do prato; sem foto (ou se ela falhar ao carregar), mostra um placeholder pêssego com ícone. */
 export default function FoodImage({ src, alt, size, hint = [], shadow = true, style }: Props) {
   const [failed, setFailed] = useState(false);
@@ -36,9 +46,12 @@ export default function FoodImage({ src, alt, size, hint = [], shadow = true, st
     >
       {showImage ? (
         <img
-          src={src}
+          src={sizedSrc(src, size)}
           alt={alt}
           loading="lazy"
+          decoding="async"
+          width={size}
+          height={size}
           onError={() => setFailed(true)}
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />

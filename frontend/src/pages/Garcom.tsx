@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { menuApi, tablesApi, comandasApi } from '@/services/api';
+import MenuItemPicker from '@/components/MenuItemPicker';
 
 const BRAND = { navy:'#0D1B2A', yellow:'#FFD60A', orange:'#FF6B2B', red:'#E63946', navyLight:'#1A2E44', cream:'#FFF8F0' };
 const fmtBRL = (v:any) => `R$ ${parseFloat(v).toFixed(2).replace('.',',')}`;
@@ -189,9 +190,6 @@ function TableComandasScreen({ table, onBack, onOpenOrder }:{ table:any; onBack:
 function AddItems({ comanda, onClose }:any) {
   const [items, setItems]     = useState<any[]>([]);
   const [cart, setCart]       = useState<any[]>([]);
-  const [cat, setCat]         = useState<string|null>(null);
-  const [subCat, setSubCat]   = useState<string|null>(null);
-  const [search, setSearch]   = useState('');
   const [noteIdx, setNoteIdx] = useState<number|null>(null);
   const [noteText, setNote]   = useState('');
   const [sending, setSending] = useState(false);
@@ -204,29 +202,6 @@ function AddItems({ comanda, onClose }:any) {
 
   useEffect(() => { menuApi.list().then((d:any) => setItems(d.filter((i:any)=>i.available))); }, []);
 
-  const cats    = [...new Set(items.map((i:any) => i.category))];
-  const curCat  = cat ?? cats[0];
-  const catLabel: Record<string,string> = { kitchen:'🍱 Cozinha', bar:'🍺 Bar', cashier:'💰 Caixa' };
-
-  function selectCat(c: string) {
-    setCat(c);
-    setSubCat(null);
-  }
-
-  // Submenu de categorias do cardápio dentro do grupo Cozinha/Bar selecionado.
-  const subCategories = useMemo(() => {
-    const byId = new Map<string, { id:string; name:string; sortOrder:number }>();
-    items
-      .filter((i:any) => i.category === curCat && i.menuCategory)
-      .forEach((i:any) => { if (!byId.has(i.menuCategory.id)) byId.set(i.menuCategory.id, i.menuCategory); });
-    return [...byId.values()].sort((a,b) => a.sortOrder - b.sortOrder);
-  }, [items, curCat]);
-
-  // Busca global: ignora categoria/subcategoria e procura em Cozinha + Bar + Caixa.
-  const isSearching = search.trim().length > 0;
-  const visible = isSearching
-    ? items.filter((i:any) => i.name.toLowerCase().includes(search.trim().toLowerCase()))
-    : items.filter((i:any) => i.category === curCat && (!subCat || i.categoryId === subCat));
   const cartCount = cart.reduce((s:number,c:any) => s + c.qty, 0);
 
   function addToCart(item: any) {
@@ -290,7 +265,7 @@ function AddItems({ comanda, onClose }:any) {
 
   return (
     <div style={{ height:'100vh', background:BRAND.navy, display:'flex', flexDirection:'row', overflow:'hidden' }}>
-    <div style={{ flex:1, minWidth:0, display:'flex', flexDirection:'column', overflowY:'auto', paddingBottom:40 }}>
+    <div style={{ flex:1, minWidth:0, display:'flex', flexDirection:'column', overflow:'hidden' }}>
       {/* Header */}
       <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'20px 76px 12px 16px', borderBottom:`2px solid ${BRAND.navyLight}` }}>
         <div>
@@ -300,92 +275,15 @@ function AddItems({ comanda, onClose }:any) {
         <PillBtn variant="secondary" small onClick={onClose}>Fechar</PillBtn>
       </div>
 
-      {/* Busca global de itens */}
-      <div style={{ padding:'12px 16px 0', position:'relative' }}>
-        <input
-          value={search}
-          onChange={e=>setSearch(e.target.value)}
-          placeholder="🔍 Buscar item do cardápio…"
-          style={{
-            width:'100%', boxSizing:'border-box', border:'2px solid #fff3', borderRadius:12,
-            padding:'12px 40px 12px 16px', fontSize:15, background:'rgba(255,255,255,0.08)', color:'#fff',
-            outline:'none', fontFamily:'inherit',
-          }}
+      {/* Seletor de itens: categorias como âncoras de rolagem, área de tamanho fixo */}
+      <div style={{ flex:1, minHeight:0, padding:'12px 16px 0' }}>
+        <MenuItemPicker
+          items={items}
+          countOf={(id) => cart.filter((c:any) => c.item.id === id).reduce((n:number, c:any) => n + c.qty, 0)}
+          onPick={addToCart}
+          theme="dark"
         />
-        {search && (
-          <button onClick={()=>setSearch('')} aria-label="Limpar busca" style={{
-            position:'absolute', top:'50%', right:28, transform:'translateY(-50%)',
-            background:'none', border:'none', color:'#fff8', fontSize:18, cursor:'pointer', lineHeight:1,
-          }}>×</button>
-        )}
       </div>
-
-      {/* Tabs */}
-      {!isSearching && (
-      <div style={{ display:'flex', gap:8, padding:'12px 16px', overflowX:'auto' }}>
-        {cats.map(c => (
-          <button key={c} onClick={()=>selectCat(c)} style={{
-            flexShrink:0, padding:'8px 20px', borderRadius:'999px',
-            border:`2px solid ${curCat===c?BRAND.orange:'#fff3'}`,
-            background: curCat===c ? BRAND.orange : 'transparent',
-            color: curCat===c ? '#fff' : '#fff8',
-            fontWeight:700, fontSize:14, cursor:'pointer', fontFamily:'inherit',
-          }}>
-            {catLabel[c] ?? c}
-          </button>
-        ))}
-      </div>
-      )}
-
-      {/* Sub-tabs: categorias do cardápio dentro do grupo selecionado */}
-      {!isSearching && subCategories.length > 0 && (
-        <div style={{ display:'flex', gap:6, padding:'0 16px 12px', overflowX:'auto' }}>
-          <button onClick={()=>setSubCat(null)} style={{
-            flexShrink:0, padding:'6px 16px', borderRadius:'999px',
-            border:`1.5px solid ${!subCat ? BRAND.yellow : '#fff3'}`,
-            background: !subCat ? BRAND.yellow : 'transparent',
-            color: !subCat ? BRAND.navy : '#fff8',
-            fontWeight:700, fontSize:12, cursor:'pointer', fontFamily:'inherit',
-          }}>
-            Todas
-          </button>
-          {subCategories.map((sc) => (
-            <button key={sc.id} onClick={()=>setSubCat(sc.id)} style={{
-              flexShrink:0, padding:'6px 16px', borderRadius:'999px',
-              border:`1.5px solid ${subCat===sc.id ? BRAND.yellow : '#fff3'}`,
-              background: subCat===sc.id ? BRAND.yellow : 'transparent',
-              color: subCat===sc.id ? BRAND.navy : '#fff8',
-              fontWeight:700, fontSize:12, cursor:'pointer', fontFamily:'inherit',
-            }}>
-              {sc.name}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Grid */}
-      {isSearching && visible.length === 0 ? (
-        <div style={{ padding:'40px 16px', textAlign:'center', color:'#fff8', fontSize:14, fontWeight:600 }}>
-          Nenhum item encontrado para "{search.trim()}"
-        </div>
-      ) : (
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:12, padding:'12px 16px', flex:1 }}>
-        {visible.map((item:any) => {
-          const inCart = cart.filter(c=>c.item.id===item.id).reduce((s:number,c:any)=>s+c.qty,0);
-          return (
-            <button key={item.id} onClick={()=>addToCart(item)} style={{
-              position:'relative', background:BRAND.navyLight, borderRadius:16,
-              border:`2px solid ${inCart?BRAND.orange:'transparent'}`, padding:'18px 14px',
-              textAlign:'left', cursor:'pointer', fontFamily:'inherit',
-            }}>
-              {inCart>0 && <span style={{ position:'absolute', top:-8, right:-8, background:BRAND.orange, color:'#fff', borderRadius:'999px', width:24, height:24, display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, fontWeight:900 }}>{inCart}</span>}
-              <div style={{ color:'#fff', fontWeight:700, fontSize:15, lineHeight:1.3 }}>{item.name}</div>
-              <div style={{ color:BRAND.yellow, fontWeight:900, fontSize:14, marginTop:8 }}>{fmtBRL(item.price)}</div>
-            </button>
-          );
-        })}
-      </div>
-      )}
 
     </div>
 

@@ -6,6 +6,26 @@ import type { Category, MenuItem, MenuSettings } from './types';
 
 const EMPTY_SETTINGS: MenuSettings = { welcome: null, offers: null, popular: null, ratings: null, favorites: false };
 
+// Último cardápio recebido, guardado no aparelho: quem reabre o cardápio vê o menu
+// na hora, enquanto a versão nova chega em segundo plano (as fotos não vão aqui —
+// só URLs —, então o JSON é pequeno o bastante para o localStorage).
+const CACHE_KEY = 'bdg_menu_cache_v1';
+type MenuCache = { categories: Category[]; items: MenuItem[]; settings?: MenuSettings };
+
+function readCache(): MenuCache | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as MenuCache) : null;
+    return parsed && Array.isArray(parsed.items) && Array.isArray(parsed.categories) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(data: MenuCache) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch { /* cheio/indisponível: segue sem cache */ }
+}
+
 interface MenuContextValue {
   categories: Category[];
   items: MenuItem[];
@@ -19,14 +39,15 @@ interface MenuContextValue {
 const MenuContext = createContext<MenuContextValue | null>(null);
 
 export function MenuProvider({ children }: { children: React.ReactNode }) {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [settings, setSettings] = useState<MenuSettings>(EMPTY_SETTINGS);
-  const [loading, setLoading] = useState(true);
+  const [cached] = useState(readCache);
+  const [categories, setCategories] = useState<Category[]>(() => [...(cached?.categories ?? [])].sort((a, b) => a.sortOrder - b.sortOrder));
+  const [items, setItems] = useState<MenuItem[]>(cached?.items ?? []);
+  const [settings, setSettings] = useState<MenuSettings>({ ...EMPTY_SETTINGS, ...cached?.settings });
+  const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState('');
 
   const reload = useCallback(() => {
-    setLoading(true);
+    // Com cópia local (loading já começa false), a atualização é silenciosa
     setError('');
     menuApi
       .getAll()
@@ -34,8 +55,15 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         setCategories([...cats].sort((a, b) => a.sortOrder - b.sortOrder));
         setItems(its);
         setSettings({ ...EMPTY_SETTINGS, ...st });
+        writeCache({ categories: cats, items: its, settings: st });
       })
-      .catch(() => setError('Não foi possível carregar o cardápio. Verifique sua conexão e tente novamente.'))
+      .catch(() => {
+        // Se já há cardápio na tela (cópia local), não interrompe o cliente com erro
+        setItems((current) => {
+          if (current.length === 0) setError('Não foi possível carregar o cardápio. Verifique sua conexão e tente novamente.');
+          return current;
+        });
+      })
       .finally(() => setLoading(false));
   }, []);
 

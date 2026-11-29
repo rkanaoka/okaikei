@@ -82,6 +82,13 @@ export const tablesApi = {
   create: (d: { type: 'MESA'|'BALCAO'|'MESA_EXTERNA'; number: number; capacity?: number }) => http.post('/tables', d),
   update: (id: string, d: Partial<{ type: 'MESA'|'BALCAO'|'MESA_EXTERNA'; number: number; capacity: number }>) =>
     http.put(`/tables/${id}`, d),
+  /** Código opaco do QR Code do cardápio digital (gerado na 1ª vez). */
+  qr:       (id: string) => http.get(`/tables/${id}/qr`) as unknown as Promise<{ tableId: string; label: string; token: string }>,
+  /** Gera um novo código — o QR impresso anterior deixa de funcionar. */
+  rotateQr: (id: string) => http.post(`/tables/${id}/qr/rotate`, {}) as unknown as Promise<{ tableId: string; label: string; token: string }>,
+  /** Validade (horas) do acesso gerado a cada leitura do QR da mesa no cardápio digital. */
+  qrSettings: () => http.get('/tables/qr-settings') as unknown as Promise<{ accessHours: number; defaultAccessHours: number }>,
+  saveQrSettings: (d: { accessHours: number }) => http.put('/tables/qr-settings', d) as unknown as Promise<{ accessHours: number; defaultAccessHours: number }>,
 };
 
 // ── Comandas / Orders ─────────────────────────────────────────────────────────
@@ -497,13 +504,21 @@ export type FiscalItemRow = {
 };
 
 // Modelo fiscal por grupo de produtos (alcoólicos, bebidas, comida...). Ver backend domain/value-objects/fiscal-template.ts.
-export type FiscalTemplateCfop = { cfop: string; icmsSituacao: string; pisSituacao: string; cofinsSituacao: string };
+export type FiscalTemplateCfop = {
+  cfop: string; icmsSituacao: string; pisSituacao: string; cofinsSituacao: string;
+  /** CST do IPI (só registro — a NFC-e não leva IPI). */
+  ipiSituacao?: string;
+  /** Desconta o ICMS próprio da base do PIS/COFINS. */
+  excluirIcmsBasePisCofins?: boolean;
+};
 export type FiscalTemplateData = {
   ncm?: string | null; cest?: string | null; origem?: string | null; codigoBeneficio?: string | null; unidadeComercial?: string | null;
   escalaRelevante?: boolean | null; cnpjFabricante?: string | null;
   creditoPresumido?: { codigo?: string | null; percentual?: string | null };
   icms?: { modalidadeBase?: string | null; reducaoBase?: string | null; aliquota?: string | null; fcp?: string | null; aliquotaCreditoSimples?: string | null };
   icmsSt?: { modalidadeBase?: string | null; reducaoBase?: string | null; aliquota?: string | null; mva?: string | null; fcp?: string | null };
+  icmsEfetivo?: { reducaoBase?: string | null; aliquota?: string | null };
+  ipi?: { aliquota?: string | null };
   pis?: { aliquota?: string | null }; cofins?: { aliquota?: string | null };
   ibsCbs?: { situacao?: string | null; classificacao?: string | null; ibsUfAliquota?: string | null; ibsMunAliquota?: string | null; cbsAliquota?: string | null };
   cfops: FiscalTemplateCfop[];

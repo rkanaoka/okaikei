@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Routes, Route, useNavigate } from 'react-router-dom';
 import MenuPage from './pages/MenuPage';
 import ComandaPage from './pages/ComandaPage';
@@ -10,8 +10,8 @@ import { MenuProvider, useMenu } from './lib/MenuContext';
 import { FavoritesProvider } from './lib/FavoritesContext';
 import WelcomeScreen from './components/WelcomeScreen';
 import { getSession, setSession } from './lib/session';
-import { pedidosApi } from './lib/api';
-import { captureQrTableFromUrl, getQrTable } from './lib/qrTable';
+import { mesaApi, pedidosApi } from './lib/api';
+import { getQrTable, isQrTableUsable, isQrTableExpired, updateQrTable, QrTable } from './lib/qrTable';
 
 const WELCOME_KEY = 'bdg_welcome_seen';
 
@@ -36,19 +36,50 @@ function Shell() {
   });
 
   const session = getSession();
-  const qrTable = getQrTable();
+  const [qrTable, setQrTable] = useState<QrTable | null>(getQrTable);
 
-  async function handleConfirmOrder(customerName: string, tableNumber: string) {
+  // QR lido: troca pelo código de acesso temporário gerado no backend (o código do QR
+  // não fica guardado). Falha de rede mantém o pendente para tentar de novo ao reabrir.
+  useEffect(() => {
+    const qr = qrTable?.pendingQr;
+    if (!qr) return;
+    mesaApi.createAccess(qr)
+      .then(({ code, label, expiresAt }) => setQrTable(updateQrTable({ pendingQr: undefined, code, label, expiresAt, invalid: false })))
+      .catch((err) => {
+        if (err?.response?.status === 404) setQrTable(updateQrTable({ pendingQr: undefined, invalid: true }));
+      });
+  }, [qrTable?.pendingQr]);
+
+  // Vence enquanto a página está aberta: reavalia a cada minuto (mostra "escaneie de novo")
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!qrTable?.expiresAt) return;
+    const t = window.setInterval(() => setTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, [qrTable?.expiresAt]);
+
+  async function handleConfirmOrder(customerName: string) {
+    if (!isQrTableUsable(qrTable)) {
+      throw new Error(isQrTableExpired(qrTable)
+        ? 'Seu acesso à mesa expirou. Escaneie o QR Code da mesa novamente.'
+        : 'Escaneie o QR Code da sua mesa para fazer o pedido.');
+    }
     const payload = cart.items.map((c) => ({
       menuItemId: c.menuItemId,
       quantity: c.quantity,
       notes: c.notes,
       selectedOptionIds: c.selectedOptionIds,
     }));
-    const comanda = qrTable
-      ? await pedidosApi.create({ customerName, tableId: qrTable.tableId, items: payload })
-      : await pedidosApi.create({ customerName, tableNumber, items: payload });
-    setSession({ token: comanda.token, customerName, tableNumber: qrTable?.label ?? tableNumber });
+    let comanda;
+    try {
+      comanda = await pedidosApi.create({ customerName, tableToken: qrTable.code, tableId: qrTable.tableId, items: payload });
+    } catch (err: any) {
+      const msg: string | undefined = err?.response?.data?.message;
+      // Venceu no servidor (relógio do aparelho adiantado/atrasado): passa a pedir nova leitura do QR
+      if (qrTable.code && msg?.includes('expirou')) setQrTable(updateQrTable({ expiresAt: new Date().toISOString() }));
+      throw new Error(msg || 'Erro ao enviar pedido. Tente novamente.');
+    }
+    setSession({ token: comanda.token, customerName, tableNumber: comanda.tableNumber ?? qrTable.label });
     cart.clear();
     setIdentModalOpen(false);
     cart.close();
@@ -119,10 +150,6 @@ function Shell() {
 }
 
 export default function App() {
-  // Síncrono (não em useEffect) — precisa terminar antes do MenuPage renderizar
-  // e ler a mesa, já que os efeitos dos filhos disparam antes dos do pai.
-  captureQrTableFromUrl();
-
   return (
     <MenuProvider>
       <FavoritesProvider>

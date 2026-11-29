@@ -73,7 +73,7 @@ export default function MotivosDesconto() {
                       padding:'10px 12px', fontSize:14, outline:'none', fontFamily:'inherit' }} />
                 ) : (
                   <CurrencyInput value={form.value} onChange={v => setForm({ ...form, value:v })}
-                    placeholder="5.00"
+                    placeholder="5,00"
                     style={{ width:'100%', boxSizing:'border-box', border:'1.5px solid #dde', borderRadius:8,
                       padding:'10px 12px', fontSize:14, outline:'none', fontFamily:'inherit' }} />
                 )}

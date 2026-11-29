@@ -258,7 +258,7 @@ export default function Cardapio() {
               <div>
                 {[
                   { label:'Nome *',       key:'name',        type:'text',   placeholder:'Ex: Ramen Shoyu' },
-                  { label:'Preço (R$) *', key:'price',       type:'number', placeholder:'0.00' },
+                  { label:'Preço (R$) *', key:'price',       type:'number', placeholder:'0,00' },
                   { label:'Descrição',    key:'description', type:'text',   placeholder:'Ingredientes, detalhes...' },
                 ].map(f => (
                   <div key={f.key} style={{ marginBottom:14 }}>

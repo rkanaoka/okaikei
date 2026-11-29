@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
 import { TableRepositoryPort } from '@/modules/ponto-de-venda/domain/repositories/table-repository.port';
 
+/** Mesma chave lida pelo módulo cardapio-digital ao gerar o código de acesso. */
+export const ACCESS_HOURS_KEY = 'mesa_qr_acesso_horas';
+
 @Injectable()
 export class PrismaTableRepository implements TableRepositoryPort {
   constructor(private readonly prisma: PrismaService) {}
@@ -35,5 +38,32 @@ export class PrismaTableRepository implements TableRepositoryPort {
 
   async setStatus(id: string, status: string) {
     return this.prisma.table.update({ where: { id }, data: { status: status as any } });
+  }
+
+  async findQrToken(tableId: string) {
+    const row = await this.prisma.tableQrToken.findUnique({ where: { tableId } });
+    return row?.token ?? null;
+  }
+
+  async getAccessHours() {
+    const row = await this.prisma.systemConfig.findUnique({ where: { key: ACCESS_HOURS_KEY } });
+    const n = Number(row?.value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  async setAccessHours(hours: number) {
+    await this.prisma.systemConfig.upsert({
+      where:  { key: ACCESS_HOURS_KEY },
+      update: { value: hours },
+      create: { key: ACCESS_HOURS_KEY, value: hours },
+    });
+  }
+
+  async saveQrToken(tableId: string, token: string) {
+    await this.prisma.tableQrToken.upsert({
+      where:  { tableId },
+      update: { token, createdAt: new Date() },
+      create: { tableId, token },
+    });
   }
 }

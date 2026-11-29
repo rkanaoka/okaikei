@@ -98,7 +98,7 @@ export default function OptionGroupEditModal({ initial, onClose, onSaved, zIndex
                 onChange={e => updateOptionField(idx, 'name', e.target.value)}
                 style={{ flex:1, boxSizing:'border-box', border:'1.5px solid #dde', borderRadius:8,
                   padding:'8px 10px', fontSize:13, outline:'none', fontFamily:'inherit' }} />
-              <CurrencyInput value={o.price} placeholder="0.00"
+              <CurrencyInput value={o.price} placeholder="0,00"
                 onChange={v => updateOptionField(idx, 'price', v)}
                 style={{ width:100, boxSizing:'border-box', border:'1.5px solid #dde', borderRadius:8,
                   padding:'8px 10px', fontSize:13, outline:'none', fontFamily:'inherit' }} />

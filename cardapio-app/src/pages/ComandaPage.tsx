@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { pedidosApi } from '../lib/api';
 import type { Comanda } from '../lib/types';
-import { getSession, clearSession, tableDisplay } from '../lib/session';
+import { getSession, setSession, clearSession, tableDisplay } from '../lib/session';
 import { useCart } from '../lib/CartContext';
 import { APP_MAX_WIDTH, C, FONT, PAGE_BACKGROUND, RADIUS, SHADOW, formatPrice, iconButton } from '../theme';
 import { BOTTOM_NAV_HEIGHT } from '../components/BottomNav';
@@ -69,6 +69,10 @@ export default function ComandaPage() {
     try {
       const data = await pedidosApi.get(session.token);
       setComanda(data);
+      // O atendente pode ter trocado a mesa no Caixa: atualiza a mesa exibida no cardápio
+      if (data.tableNumber && data.tableNumber !== session.tableNumber) {
+        setSession({ ...session, tableNumber: data.tableNumber });
+      }
       setUpdatedAt(new Date());
       setError('');
     } catch {

@@ -272,6 +272,31 @@ enum OrderItemStatus {
   CANCELLED
 }
 
+// Código opaco do QR Code de cada mesa (cardápio digital: https://…/m/<token>).
+// Tabela separada de propósito: rotas abertas incluem `table` nas respostas (comandas,
+// Painel, Garçom) e o código não pode vazar por elas. Gerado sob demanda no admin;
+// "gerar novo QR" troca o código e invalida o QR impresso anterior.
+model TableQrToken {
+  tableId   String   @id @map("table_id") @db.Uuid
+  token     String   @unique @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("table_qr_tokens")
+}
+
+// Código de acesso do cardápio digital: gerado pelo backend a cada leitura do QR
+// permanente da mesa e válido por N horas (Admin › Configurações › Mesas e Comandas,
+// padrão 15h). É ele que o app usa para pedir — o QR impresso nunca fica no celular.
+model TableAccessSession {
+  code      String   @id @db.VarChar(32)
+  tableId   String   @map("table_id") @db.Uuid
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("table_access_sessions")
+}
+
 // ─── Pagamentos ───────────────────────────────────────────────────────────────
 model Payment {
   id            String        @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid

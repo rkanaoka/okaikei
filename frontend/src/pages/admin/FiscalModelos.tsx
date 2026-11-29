@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fiscalApi, FiscalTemplate, FiscalTemplateCfop, FiscalTemplateData } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, Field, ModalShell, TableHead, inputStyle, labelStyle } from './shared';
-import { ICMS_CST, ICMS_CSOSN, PIS_COFINS, IBS_CBS_CST, ORIGENS, MOD_BC, MOD_BC_ST } from './fiscalOptions';
+import { ICMS_CST, ICMS_CSOSN, PIS_COFINS, IBS_CBS_CST, ORIGENS, MOD_BC, MOD_BC_ST, IPI_CST } from './fiscalOptions';
 
 type Tab = 'impostos' | 'cfops' | 'cest';
 
@@ -13,6 +13,7 @@ type Form = {
   cest: string; escalaRelevante: boolean; cnpjFabricante: string;
   icmsModalidade: string; icmsReducao: string; icmsAliquota: string; icmsFcp: string; icmsCreditoSimples: string;
   stModalidade: string; stReducao: string; stAliquota: string; stMva: string; stFcp: string;
+  efetivoReducao: string; efetivoAliquota: string; ipiAliquota: string;
   pisAliquota: string; cofinsAliquota: string;
   ibsSituacao: string; ibsClassificacao: string; ibsUf: string; ibsMun: string; cbs: string;
   cfops: FiscalTemplateCfop[];
@@ -26,6 +27,7 @@ const emptyForm = (): Form => ({
   creditoCodigo: '', creditoPercentual: '', cest: '', escalaRelevante: true, cnpjFabricante: '',
   icmsModalidade: '', icmsReducao: '', icmsAliquota: '', icmsFcp: '', icmsCreditoSimples: '',
   stModalidade: '', stReducao: '', stAliquota: '', stMva: '', stFcp: '',
+  efetivoReducao: '', efetivoAliquota: '', ipiAliquota: '',
   pisAliquota: '', cofinsAliquota: '', ibsSituacao: '', ibsClassificacao: '', ibsUf: '', ibsMun: '', cbs: '',
   cfops: [], extra: [],
 });
@@ -41,6 +43,7 @@ function toForm(t: FiscalTemplate, asCopy = false): Form {
     icmsFcp: v(d.icms?.fcp), icmsCreditoSimples: v(d.icms?.aliquotaCreditoSimples),
     stModalidade: v(d.icmsSt?.modalidadeBase), stReducao: v(d.icmsSt?.reducaoBase), stAliquota: v(d.icmsSt?.aliquota),
     stMva: v(d.icmsSt?.mva), stFcp: v(d.icmsSt?.fcp),
+    efetivoReducao: v(d.icmsEfetivo?.reducaoBase), efetivoAliquota: v(d.icmsEfetivo?.aliquota), ipiAliquota: v(d.ipi?.aliquota),
     pisAliquota: v(d.pis?.aliquota), cofinsAliquota: v(d.cofins?.aliquota),
     ibsSituacao: v(d.ibsCbs?.situacao), ibsClassificacao: v(d.ibsCbs?.classificacao),
     ibsUf: v(d.ibsCbs?.ibsUfAliquota), ibsMun: v(d.ibsCbs?.ibsMunAliquota), cbs: v(d.ibsCbs?.cbsAliquota),
@@ -58,11 +61,49 @@ function toData(f: Form): FiscalTemplateData {
     creditoPresumido: { codigo: f.creditoCodigo, percentual: f.creditoPercentual },
     icms: { modalidadeBase: f.icmsModalidade, reducaoBase: f.icmsReducao, aliquota: f.icmsAliquota, fcp: f.icmsFcp, aliquotaCreditoSimples: f.icmsCreditoSimples },
     icmsSt: { modalidadeBase: f.stModalidade, reducaoBase: f.stReducao, aliquota: f.stAliquota, mva: f.stMva, fcp: f.stFcp },
+    icmsEfetivo: { reducaoBase: f.efetivoReducao, aliquota: f.efetivoAliquota },
+    ipi: { aliquota: f.ipiAliquota },
     pis: { aliquota: f.pisAliquota }, cofins: { aliquota: f.cofinsAliquota },
     ibsCbs: { situacao: f.ibsSituacao, classificacao: f.ibsClassificacao, ibsUfAliquota: f.ibsUf, ibsMunAliquota: f.ibsMun, cbsAliquota: f.cbs },
     cfops: f.cfops,
     extra: Object.keys(extra).length ? extra : null,
   };
+}
+
+// ── Campos do formulário ──────────────────────────────────────────────────────
+// Declarados FORA do componente da página: definidos dentro, viravam um componente novo a cada
+// renderização (cada tecla), o React desmontava o <input> e o foco se perdia após cada dígito.
+
+/** Percentual: aceita dígitos e uma vírgula/ponto (o backend converte vírgula em ponto). */
+function Num({ label, value, onChange, width }: { label: string; value: string; onChange: (x: string) => void; width?: number }) {
+  return (
+    <div style={{ width: width ?? 140 }}>
+      <label style={labelStyle}>{label}</label>
+      <input type="text" inputMode="decimal" value={value} placeholder="0,00" style={inputStyle}
+        onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, '').replace(/([.,].*)[.,]/g, '$1'))} />
+    </div>
+  );
+}
+
+function Sel({ value, onChange, options, disabled }: { value: string; onChange: (x: string) => void; options: Array<[string, string]>; disabled?: boolean }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} style={inputStyle}>
+      <option value="">— não informado —</option>
+      {options.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
+    </select>
+  );
+}
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.navy, margin: '0 0 8px' }}>
+        {title}
+        {hint && <span style={{ fontSize: 11, fontWeight: 400, color: '#888', marginLeft: 8 }}>{hint}</span>}
+      </div>
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>{children}</div>
+    </div>
+  );
 }
 
 const EXTRA_SUGGESTIONS = [
@@ -126,25 +167,6 @@ export default function FiscalModelos() {
   const patchCfop = (i: number, p: Partial<FiscalTemplateCfop>) =>
     form && set({ cfops: form.cfops.map((c, j) => (j === i ? { ...c, ...p } : c)) });
 
-  const Num = ({ label, value, onChange, width }: { label: string; value: string; onChange: (x: string) => void; width?: number }) => (
-    <div style={{ width: width ?? 140 }}>
-      <label style={labelStyle}>{label}</label>
-      <input type="number" step="any" min={0} value={value} onChange={(e) => onChange(e.target.value)} style={inputStyle} />
-    </div>
-  );
-  const Sel = ({ value, onChange, options, disabled }: { value: string; onChange: (x: string) => void; options: Array<[string, string]>; disabled?: boolean }) => (
-    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} style={inputStyle}>
-      <option value="">— não informado —</option>
-      {options.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
-    </select>
-  );
-  const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.navy, margin: '0 0 8px' }}>{title}</div>
-      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>{children}</div>
-    </div>
-  );
-
   const cf = form?.cfops[cfopSel];
 
   return (
@@ -201,7 +223,7 @@ export default function FiscalModelos() {
             <Field label="Unidade comercial"><input value={form.unidadeComercial} maxLength={6} onChange={(e) => set({ unidadeComercial: e.target.value })} style={inputStyle} /></Field>
             <Field label="Código benefício fiscal"><input value={form.codigoBeneficio} maxLength={10} onChange={(e) => set({ codigoBeneficio: e.target.value })} style={inputStyle} /></Field>
             <Field label="Código crédito presumido"><input value={form.creditoCodigo} maxLength={10} onChange={(e) => set({ creditoCodigo: e.target.value })} style={inputStyle} /></Field>
-            <Field label="Percentual crédito presumido"><input type="number" step="any" min={0} value={form.creditoPercentual} onChange={(e) => set({ creditoPercentual: e.target.value })} style={inputStyle} /></Field>
+            <Field label="Percentual crédito presumido"><input type="text" inputMode="decimal" placeholder="0,00" value={form.creditoPercentual} onChange={(e) => set({ creditoPercentual: e.target.value.replace(/[^\d.,]/g, '') })} style={inputStyle} /></Field>
             <Field label="Observação interna (opcional)"><input value={form.description} maxLength={300} onChange={(e) => set({ description: e.target.value })} style={inputStyle} /></Field>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0 18px' }}>
@@ -239,9 +261,14 @@ export default function FiscalModelos() {
                 <Num label="MVA (%)" value={form.stMva} onChange={(x) => set({ stMva: x })} />
                 <Num label="FCP ST (%)" value={form.stFcp} onChange={(x) => set({ stFcp: x })} />
               </Section>
+              <Section title="ICMS Efetivo" hint="enviado nos CFOPs com CST 60 / CSOSN 500 (ICMS já retido por ST)">
+                <Num label="Percentual de redução da base (%)" value={form.efetivoReducao} onChange={(x) => set({ efetivoReducao: x })} width={230} />
+                <Num label="Alíquota (%)" value={form.efetivoAliquota} onChange={(x) => set({ efetivoAliquota: x })} />
+              </Section>
               <Section title="Outros impostos">
                 <Num label="Alíquota PIS (%)" value={form.pisAliquota} onChange={(x) => set({ pisAliquota: x })} />
                 <Num label="Alíquota COFINS (%)" value={form.cofinsAliquota} onChange={(x) => set({ cofinsAliquota: x })} />
+                <Num label="Alíquota IPI (%)" value={form.ipiAliquota} onChange={(x) => set({ ipiAliquota: x })} />
               </Section>
               <Section title="IBS / CBS (Reforma Tributária)">
                 <div style={{ width: 150 }}><label style={labelStyle}>CST</label>
@@ -254,7 +281,7 @@ export default function FiscalModelos() {
               </Section>
               <p style={{ fontSize: 11, color: '#888', margin: '0 0 10px' }}>
                 Só são enviados os campos compatíveis com o CSOSN/CST do CFOP escolhido (ex.: alíquota de ICMS não é enviada em CSOSN 102/500).
-                IPI não faz parte da NFC-e e, por isso, não é cadastrado.
+                IPI fica registrado no modelo (contador / futura NF-e), mas <b>não é enviado na NFC-e</b> — a SEFAZ rejeita NFC-e com IPI.
               </p>
               <div style={{ fontSize: 12, fontWeight: 700, color: '#666', margin: '6px 0' }}>Outros campos da Focus NFe (nome exato do campo)</div>
               <datalist id="fiscal-tpl-extra">{EXTRA_SUGGESTIONS.map((k) => <option key={k} value={k} />)}</datalist>
@@ -300,7 +327,23 @@ export default function FiscalModelos() {
                     </Field>
                     <Field label="CST PIS *"><Sel value={cf.pisSituacao} onChange={(x) => patchCfop(cfopSel, { pisSituacao: x })} options={PIS_COFINS.map((c) => [c, c] as [string, string])} /></Field>
                     <Field label="CST COFINS *"><Sel value={cf.cofinsSituacao} onChange={(x) => patchCfop(cfopSel, { cofinsSituacao: x })} options={PIS_COFINS.map((c) => [c, c] as [string, string])} /></Field>
+                    <Field label="CST IPI (não vai na NFC-e)">
+                      <Sel value={cf.ipiSituacao ?? ''} onChange={(x) => patchCfop(cfopSel, { ipiSituacao: x })}
+                        options={Object.entries(IPI_CST).map(([c, l]) => [c, `${c} — ${l}`] as [string, string])} />
+                    </Field>
                   </div>
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, color: '#444', cursor: 'pointer', margin: '0 0 6px' }}>
+                    <input type="checkbox" style={{ marginTop: 2 }} checked={cf.excluirIcmsBasePisCofins === true}
+                      onChange={(e) => patchCfop(cfopSel, { excluirIcmsBasePisCofins: e.target.checked })} />
+                    <span>
+                      Descontar o ICMS da base de cálculo do PIS e da COFINS
+                      <span style={{ display: 'block', fontSize: 11, color: '#888' }}>
+                        A base do PIS/COFINS passa a ser o valor do item menos o ICMS próprio destacado (CST 00/10/20/70).
+                        Sem ICMS destacado (ex.: Simples Nacional, CST 60) não há o que descontar. Confirme com o contador.
+                      </span>
+                    </span>
+                  </label>
+                  <div style={{ height: 8 }} />
                   <Btn small variant="danger" onClick={() => { set({ cfops: form.cfops.filter((_, j) => j !== cfopSel) }); setCfopSel(0); }}>Remover CFOP {cf.cfop}</Btn>
                 </div>
               )}

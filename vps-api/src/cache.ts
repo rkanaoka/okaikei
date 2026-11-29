@@ -1,7 +1,13 @@
 import Redis from 'ioredis';
+import { createHash } from 'crypto';
 import { config } from './config';
 
-const MENU_CACHE_KEY = 'bodogami:menu';
+// v2: o cardápio é guardado como snapshot { body, etag, fetchedAt } SEM expiração.
+// Antes a chave expirava junto com o intervalo de refresh (EX = TTL), abrindo uma
+// janela de cache vazio a cada ciclo — quem acessava nesse instante esperava a busca
+// no restaurante pelo WireGuard (era o "às vezes fica lento").
+const MENU_KEY = 'bodogami:menu:v2';
+const IMAGE_TTL_SECONDS = 30 * 24 * 60 * 60; // fotos são versionadas pela URL (?v=)
 
 let redisClient: Redis | null = null;
 
@@ -42,35 +48,84 @@ export interface MenuCategory {
 export interface MenuData {
   categories: MenuCategory[];
   items: MenuItem[];
+  [key: string]: unknown;
 }
 
-export async function getMenu(): Promise<MenuData | null> {
-  const client = getRedisClient();
+/** JSON já serializado + ETag: servido direto, sem re-serializar a cada requisição. */
+export interface MenuSnapshot {
+  body: string;
+  etag: string;
+  fetchedAt: number;
+  categoriesJson: string;
+}
+
+// Cópia em memória do snapshot: evita ida ao Redis + JSON.parse em toda requisição.
+let memory: MenuSnapshot | null = null;
+
+export function buildSnapshot(data: MenuData): MenuSnapshot {
+  const body = JSON.stringify(data);
+  return {
+    body,
+    etag: `"${createHash('sha1').update(body).digest('base64url').slice(0, 27)}"`,
+    fetchedAt: Date.now(),
+    categoriesJson: JSON.stringify(data.categories ?? []),
+  };
+}
+
+export async function getMenuSnapshot(): Promise<MenuSnapshot | null> {
+  if (memory) return memory;
   try {
-    const raw = await client.get(MENU_CACHE_KEY);
+    const raw = await getRedisClient().get(MENU_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as MenuData;
+    memory = JSON.parse(raw) as MenuSnapshot;
+    return memory;
   } catch (err) {
-    console.error('[cache] getMenu error:', (err as Error).message);
+    console.error('[cache] getMenuSnapshot error:', (err as Error).message);
     return null;
   }
 }
 
-export async function setMenu(data: MenuData): Promise<void> {
-  const client = getRedisClient();
+export async function setMenuSnapshot(snapshot: MenuSnapshot): Promise<void> {
+  memory = snapshot;
   try {
-    await client.set(MENU_CACHE_KEY, JSON.stringify(data), 'EX', config.cacheTtlSeconds);
+    // Sem EX de propósito: a versão antiga continua válida até a próxima chegar.
+    await getRedisClient().set(MENU_KEY, JSON.stringify(snapshot));
   } catch (err) {
-    console.error('[cache] setMenu error:', (err as Error).message);
+    console.error('[cache] setMenuSnapshot error:', (err as Error).message);
   }
 }
 
-export async function invalidate(): Promise<void> {
-  const client = getRedisClient();
+// ── Fotos ──────────────────────────────────────────────────────────────────────
+
+export interface CachedImage {
+  contentType: string;
+  body: Buffer;
+}
+
+const imageKey = (id: string, version: string, size: string) => `bodogami:img:${id}:${version}:${size}`;
+
+export async function getImage(id: string, version: string, size: string): Promise<CachedImage | null> {
   try {
-    await client.del(MENU_CACHE_KEY);
-    console.log('[cache] Menu cache invalidated');
+    const client = getRedisClient();
+    const [body, contentType] = await Promise.all([
+      client.getBuffer(imageKey(id, version, size)),
+      client.get(`${imageKey(id, version, size)}:type`),
+    ]);
+    return body && contentType ? { body, contentType } : null;
   } catch (err) {
-    console.error('[cache] invalidate error:', (err as Error).message);
+    console.error('[cache] getImage error:', (err as Error).message);
+    return null;
+  }
+}
+
+export async function setImage(id: string, version: string, size: string, img: CachedImage): Promise<void> {
+  try {
+    await getRedisClient()
+      .multi()
+      .set(imageKey(id, version, size), img.body, 'EX', IMAGE_TTL_SECONDS)
+      .set(`${imageKey(id, version, size)}:type`, img.contentType, 'EX', IMAGE_TTL_SECONDS)
+      .exec();
+  } catch (err) {
+    console.error('[cache] setImage error:', (err as Error).message);
   }
 }

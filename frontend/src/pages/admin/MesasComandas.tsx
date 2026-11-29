@@ -35,6 +35,14 @@ export default function MesasComandas() {
   const [err, setErr]         = useState('');
   const [qrTarget, setQrTarget] = useState<any>(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrErr, setQrErr] = useState('');
+  // Validade do acesso pelo QR: o QR impresso é fixo; cada leitura gera um código de acesso
+  // aleatório no backend que vence após N horas (o cliente escaneia de novo).
+  const [accessHours, setAccessHours] = useState('');
+  const [savedHours, setSavedHours] = useState<number | null>(null);
+  const [defaultHours, setDefaultHours] = useState(15);
+  const [hoursMsg, setHoursMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingHours, setSavingHours] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -44,6 +52,27 @@ export default function MesasComandas() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    tablesApi.qrSettings()
+      .then((s) => { setAccessHours(String(s.accessHours)); setSavedHours(s.accessHours); setDefaultHours(s.defaultAccessHours); })
+      .catch(() => { /* sem permissão ou offline: o cartão mostra o padrão */ });
+  }, []);
+
+  async function saveAccessHours() {
+    const hours = Number(accessHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 72) {
+      setHoursMsg({ ok: false, text: 'Informe um número inteiro de 1 a 72 horas.' });
+      return;
+    }
+    setSavingHours(true); setHoursMsg(null);
+    try {
+      const s = await tablesApi.saveQrSettings({ accessHours: hours });
+      setAccessHours(String(s.accessHours)); setSavedHours(s.accessHours);
+      setHoursMsg({ ok: true, text: 'Salvo. Vale para os próximos acessos pelo QR Code.' });
+    } catch (e: any) { setHoursMsg({ ok: false, text: e.message }); }
+    finally { setSavingHours(false); }
+  }
 
   function openCreate() { setForm({ type: 'MESA', number: '', capacity: '4' }); setErr(''); }
   function openEdit(t: any) { setForm({ id: t.id, type: t.type, number: String(t.number), capacity: String(t.capacity) }); setErr(''); }
@@ -67,11 +96,24 @@ export default function MesasComandas() {
     finally { setSaving(false); }
   }
 
+  // O QR leva só um código aleatório (…/m/<token>): não revela a mesa nem o ID, e o
+  // cliente não consegue trocar a mesa editando o link.
+  async function renderQr(token: string) {
+    setQrDataUrl(await QRCode.toDataURL(`${CARDAPIO_URL}/m/${token}`, { width: 512, margin: 2 }));
+  }
+
   async function openQrCode(t: any) {
-    setQrTarget(t);
-    const url = `${CARDAPIO_URL}/?mesa=${encodeURIComponent(t.id)}&label=${encodeURIComponent(t.label)}`;
-    const dataUrl = await QRCode.toDataURL(url, { width: 512, margin: 2 });
-    setQrDataUrl(dataUrl);
+    setQrTarget(t); setQrDataUrl(''); setQrErr('');
+    try { await renderQr((await tablesApi.qr(t.id)).token); }
+    catch (e: any) { setQrErr(e.message); }
+  }
+
+  async function rotateQrCode() {
+    if (!qrTarget) return;
+    if (!window.confirm(`Gerar um novo QR Code para ${qrTarget.label}? O QR impresso atual deixa de funcionar e precisa ser substituído.`)) return;
+    setQrDataUrl(''); setQrErr('');
+    try { await renderQr((await tablesApi.rotateQr(qrTarget.id)).token); }
+    catch (e: any) { setQrErr(e.message); }
   }
 
   function downloadQrCode() {
@@ -149,18 +191,59 @@ export default function MesasComandas() {
             <p style={{ margin:'0 0 20px', fontSize:12, color:'#888' }}>
               Aponte a câmera pra abrir o cardápio já vinculado a esta mesa
             </p>
-            {qrDataUrl ? (
+            {qrErr ? (
+              <div style={{ padding:'40px 0', color:BRAND.red, fontSize:13 }}>{qrErr}</div>
+            ) : qrDataUrl ? (
               <img src={qrDataUrl} alt={`QR Code ${qrTarget.label}`} style={{ width:'100%', borderRadius:12, border:'1px solid #eee' }} />
             ) : (
               <div style={{ padding:'60px 0', color:'#999', fontSize:13 }}>Gerando…</div>
             )}
-            <div style={{ display:'flex', gap:10, justifyContent:'center', marginTop:20 }}>
+            <p style={{ margin:'12px 0 0', fontSize:11, color:'#999' }}>
+              QR fixo para imprimir: leva um código secreto da mesa (não mostra a mesa no endereço). A cada leitura, o
+              cardápio recebe um acesso temporário que vence em {savedHours ?? defaultHours}h — depois disso o cliente escaneia de novo.
+            </p>
+            <div style={{ display:'flex', gap:10, justifyContent:'center', marginTop:16 }}>
               <Btn variant="ghost" onClick={() => { setQrTarget(null); setQrDataUrl(''); }}>Fechar</Btn>
               <Btn onClick={downloadQrCode} disabled={!qrDataUrl}>⬇ Baixar imagem</Btn>
             </div>
+            <button type="button" onClick={rotateQrCode} style={{ marginTop:14, background:'none', border:'none', color:BRAND.red, fontSize:12, fontWeight:700, cursor:'pointer', fontFamily:'inherit' }}>
+              Gerar novo QR (invalida o atual)
+            </button>
           </div>
         </div>
       )}
+
+      <Card style={{ marginBottom:24 }}>
+        <div style={{ display:'flex', gap:24, alignItems:'flex-end', flexWrap:'wrap' }}>
+          <div style={{ flex:'1 1 320px' }}>
+            <h3 style={{ margin:'0 0 6px', fontSize:15, fontWeight:800, color:BRAND.navy }}>QR Code das mesas</h3>
+            <p style={{ margin:0, fontSize:12, color:'#777', lineHeight:1.55 }}>
+              Os QR Codes impressos são <b>permanentes</b> — só mudam se você clicar em “Gerar novo QR”. Cada vez que o cliente
+              escaneia, o sistema gera um <b>código de acesso aleatório</b> que vence após o período abaixo. Vencido, o cliente
+              precisa escanear o QR da mesa de novo para fazer pedidos (impede pedidos de quem guardou o link e foi embora).
+            </p>
+          </div>
+          <div>
+            <label style={{ display:'block', fontSize:12, fontWeight:700, color:'#666', marginBottom:5 }}>
+              Validade do acesso <span style={{ fontWeight:400, color:'#999' }}>(horas, 1–72 · padrão {defaultHours})</span>
+            </label>
+            <div style={{ display:'flex', gap:8 }}>
+              <input type="number" min={1} max={72} step={1} value={accessHours}
+                onChange={e => { setAccessHours(e.target.value); setHoursMsg(null); }}
+                onKeyDown={e => { if (e.key === 'Enter') saveAccessHours(); }}
+                placeholder={String(defaultHours)}
+                style={{ width:110, boxSizing:'border-box', border:'1.5px solid #dde', borderRadius:8,
+                  padding:'9px 12px', fontSize:14, outline:'none', fontFamily:'inherit' }} />
+              <Btn onClick={saveAccessHours} disabled={savingHours || accessHours === String(savedHours ?? '')}>
+                {savingHours ? 'Salvando...' : 'Salvar'}
+              </Btn>
+            </div>
+          </div>
+        </div>
+        {hoursMsg && (
+          <p style={{ margin:'10px 0 0', fontSize:12, fontWeight:600, color: hoursMsg.ok ? BRAND.green : BRAND.red }}>{hoursMsg.text}</p>
+        )}
+      </Card>
 
       {loading ? <p style={{ color:'#aaa', fontSize:13 }}>Carregando...</p> : (
         <>

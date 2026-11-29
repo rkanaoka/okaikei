@@ -53,6 +53,16 @@ Manual: Caixa (`FiscalNfcePanel`) e Admin › Fiscal › Notas emitidas.
 Quando faltam no cadastro, o `NfceMapper` calcula a partir do item: base/valor de ICMS (CST 00/10/20/70), crédito do Simples (CSOSN 101/201),
 BC/ICMS-ST com modalidade 4 (MVA), crédito presumido (base × percentual) e base/valor de PIS/COFINS (CST 01/02). **Validar com o contador.**
 
+## Campos internos (`interno_*`) — nunca enviados à Focus
+`fiscalExtra` aceita chaves com prefixo `interno_` que ficam só no sistema; o mapper as usa e as remove do JSON:
+- `interno_ipi_aliquota` / `interno_ipi_situacao` — IPI do modelo fiscal (Outros impostos / CST IPI por CFOP).
+  **A NFC-e (modelo 65) não aceita grupo IPI** (a SEFAZ rejeita): fica registrado para o contador / futura NF-e.
+- `interno_excluir_icms_base_pis_cofins` — opção por CFOP: base do PIS/COFINS = valor do item − ICMS próprio destacado
+  (CST 00/10/20/70). Sem ICMS destacado não muda nada.
+
+ICMS efetivo (CST 60 / CSOSN 500): o modelo envia `icms_reducao_base_calculo_efetiva` e `icms_aliquota_efetiva`;
+o mapper deriva `icms_base_calculo_efetiva` = valor × (1 − redução) e `icms_valor_efetivo` = base × alíquota.
+
 ## Rateio de descontos / taxa de serviço
 O total da nota = soma dos pagamentos. A diferença para o subtotal dos itens é rateada proporcionalmente:
 negativa → `valor_desconto`, positiva (taxa de serviço) → `valor_outras_despesas`. **Confirmar o tratamento da taxa de serviço com o contador.**

@@ -77,6 +77,11 @@ export const KNOWN_EXTRA_FIELDS: Record<string, Kind> = {
   icms_valor_substituto:          aliq,
   icms_base_calculo_retido_st:    money,
   icms_valor_retido_st:           money,
+  // ICMS efetivo (grupo ICMS60 / ICMSSN500): informativo para quem compra com ST já retido
+  icms_reducao_base_calculo_efetiva: aliq,
+  icms_base_calculo_efetiva:      money,
+  icms_aliquota_efetiva:          aliq,
+  icms_valor_efetivo:             money,
   icms_valor_desonerado:          money,
   icms_motivo_desoneracao:        { t: 'enum', values: ['1', '3', '4', '5', '6', '7', '9', '10', '11', '12', '16'] },
   fcp_percentual:                 { t: 'dec', int: 3, frac: 4 },
@@ -100,7 +105,20 @@ export const KNOWN_EXTRA_FIELDS: Record<string, Kind> = {
   ibs_uf_aliquota:                aliq,
   ibs_mun_aliquota:               aliq,
   cbs_aliquota:                   aliq,
+  // ── Campos internos (prefixo "interno_"): guardados no cadastro e usados nos cálculos,
+  // mas NUNCA enviados à Focus — ver INTERNAL_FIELD_PREFIX.
+  interno_ipi_aliquota:           aliq,
+  interno_ipi_situacao:           { t: 'enum', values: ['00', '01', '02', '03', '04', '05', '49', '50', '51', '52', '53', '54', '55', '99'] },
+  interno_excluir_icms_base_pis_cofins: { t: 'bool' },
 };
+
+/**
+ * Campos com este prefixo ficam só no sistema. IPI: a NFC-e (modelo 65) não aceita o grupo
+ * IPI — a SEFAZ rejeita —, então alíquota/CST de IPI ficam registrados para o contador e para
+ * uma futura NF-e, sem ir para a nota. A exclusão do ICMS da base do PIS/COFINS é um parâmetro
+ * de cálculo usado pelo mapper.
+ */
+export const INTERNAL_FIELD_PREFIX = 'interno_';
 
 const KEY_RE = /^[a-z][a-z0-9_]{2,60}$/;
 

@@ -40,6 +40,16 @@ const toForm = (f: FiscalItemData): Form => {
   };
 };
 
+// Fora do componente da página: definido dentro, era recriado a cada renderização e o campo remontava.
+function CodeSelect({ value, onChange, options, disabled }: { value: string; onChange: (v: string) => void; options: string[]; disabled?: boolean }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} style={inputStyle} disabled={disabled}>
+      <option value="">— não informado —</option>
+      {options.map((o) => <option key={o} value={o}>{o}</option>)}
+    </select>
+  );
+}
+
 export default function FiscalItens() {
   const [rows, setRows]   = useState<FiscalItemRow[]>([]);
   const [templates, setTemplates] = useState<FiscalTemplate[]>([]);
@@ -141,12 +151,6 @@ export default function FiscalItens() {
   const set = (patch: Partial<Form>) => edit && setEdit({ ...edit, form: { ...edit.form, ...patch } });
   const linked = !!edit?.row.template;
   const dis = linked ? { disabled: true } : {};
-  const Sel = ({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: string[] }) => (
-    <select value={value} onChange={(e) => onChange(e.target.value)} style={inputStyle} {...dis}>
-      <option value="">— não informado —</option>
-      {options.map((o) => <option key={o} value={o}>{o}</option>)}
-    </select>
-  );
 
   const bulkTpl = tplById(bulk.templateId);
   const pickTpl = tplById(pick.templateId);
@@ -296,10 +300,10 @@ export default function FiscalItens() {
                 <optgroup label="CSOSN — Simples Nacional">{ICMS_CSOSN.map((c) => <option key={c} value={c}>{c}</option>)}</optgroup>
               </select>
             </Field>
-            <Field label="CST do PIS"><Sel value={edit.form.pisSituacao} onChange={(v) => set({ pisSituacao: v })} options={PIS_COFINS} /></Field>
-            <Field label="CST da COFINS"><Sel value={edit.form.cofinsSituacao} onChange={(v) => set({ cofinsSituacao: v })} options={PIS_COFINS} /></Field>
+            <Field label="CST do PIS"><CodeSelect disabled={linked} value={edit.form.pisSituacao} onChange={(v) => set({ pisSituacao: v })} options={PIS_COFINS} /></Field>
+            <Field label="CST da COFINS"><CodeSelect disabled={linked} value={edit.form.cofinsSituacao} onChange={(v) => set({ cofinsSituacao: v })} options={PIS_COFINS} /></Field>
             <Field label="Código de benefício fiscal (opcional)"><input value={edit.form.codigoBeneficio} maxLength={10} onChange={(e) => set({ codigoBeneficio: e.target.value })} style={inputStyle} {...dis} /></Field>
-            <Field label="IBS/CBS — CST (opcional)"><Sel value={edit.form.ibsCbsSituacao} onChange={(v) => set({ ibsCbsSituacao: v })} options={IBS_CBS_CST} /></Field>
+            <Field label="IBS/CBS — CST (opcional)"><CodeSelect disabled={linked} value={edit.form.ibsCbsSituacao} onChange={(v) => set({ ibsCbsSituacao: v })} options={IBS_CBS_CST} /></Field>
             <Field label="IBS/CBS — classificação (cClassTrib, 6 dígitos)"><input value={edit.form.ibsCbsClassificacao} maxLength={6} onChange={(e) => set({ ibsCbsClassificacao: e.target.value })} style={inputStyle} {...dis} /></Field>
           </div>
 

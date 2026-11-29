@@ -17,6 +17,7 @@ Implementado via `ApiKeyGuard` (NestJS Guard).
 | Método | Path                           | Descrição                                      |
 |--------|--------------------------------|------------------------------------------------|
 | GET    | `/cardapio/menu`               | Cardápio completo (para a VPS cachear)         |
+| GET    | `/cardapio/mesa/:token`        | Rótulo da mesa do QR Code (código opaco)       |
 | POST   | `/cardapio/pedido`             | Cria uma comanda a partir de um pedido da VPS  |
 | GET    | `/cardapio/comanda/:token`     | Status da comanda pelo UUID (token = ID)       |
 | POST   | `/cardapio/comanda/:token/items` | Adiciona itens a uma comanda existente        |
@@ -36,6 +37,19 @@ avaliações e favoritos numa única chave de `SystemConfig` (`cardapio_digital`
 - Base URL: `http://<ip-wireguard-restaurante>:<porta>/cardapio`
 - Header obrigatório: `x-api-key: <LOCAL_API_KEY>`
 - `LOCAL_API_KEY` deve ser igual nos dois lados (.env do backend e .env.vps)
+
+## QR Code da mesa
+- QR atual: `https://cardapio…/m/<token>` — código aleatório de 12 caracteres em `table_qr_tokens`
+  (tabela separada: as rotas abertas incluem `table` nas respostas e o código não pode vazar).
+  Gerado/regenerado em Admin › Configurações › Mesas e Comandas (`GET /tables/:id/qr`, `POST /tables/:id/qr/rotate`).
+- O QR impresso é PERMANENTE. Na leitura o app chama `POST /cardapio/mesa/acesso {qrToken}` → o backend gera um
+  código de acesso aleatório (22 caracteres, `table_access_sessions`) válido por N horas — SystemConfig
+  `mesa_qr_acesso_horas` (padrão 15, 1–72), editável em Mesas e Comandas (`GET/PUT /tables/qr-settings`).
+  O app guarda só o código de acesso (nunca o do QR). Vencidos há mais de 1 dia são apagados na próxima leitura.
+- O pedido envia o código de acesso em `tableToken`; vencido → 400 "Seu acesso à mesa expirou…";
+  inexistente → 400 "QR Code inválido ou desatualizado". Comanda já aberta segue acessível pelo token da comanda.
+- `tableId` (QR antigo `?mesa=`) segue aceito até os QR impressos serem trocados. O app não oferece mais digitar a mesa.
+- Troca de mesa: o atendente usa "Transferir / trocar mesa" no Caixa; a comanda (e o link do cliente) continuam os mesmos.
 
 ## Lógica de mesa (tableNumber)
 - Se a mesa existir na tabela `Table` pelo campo `number`, o `tableId` é vinculado

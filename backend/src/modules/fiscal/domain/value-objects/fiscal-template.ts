@@ -14,6 +14,10 @@ export interface TemplateCfop {
   icmsSituacao: string;   // CST ou CSOSN
   pisSituacao: string;
   cofinsSituacao: string;
+  /** CST do IPI — só registro interno (a NFC-e não leva IPI). */
+  ipiSituacao?: string;
+  /** Desconta o ICMS próprio da base de cálculo do PIS e da COFINS (exclusão do ICMS — RE 574.706). */
+  excluirIcmsBasePisCofins?: boolean;
 }
 
 export interface FiscalTemplateData {
@@ -34,6 +38,10 @@ export interface FiscalTemplateData {
     modalidadeBase?: string | null; reducaoBase?: string | null; aliquota?: string | null;
     mva?: string | null; fcp?: string | null;
   };
+  /** ICMS efetivo (CST 60 / CSOSN 500). */
+  icmsEfetivo?: { reducaoBase?: string | null; aliquota?: string | null };
+  /** IPI — só registro interno (a NFC-e não leva IPI). */
+  ipi?: { aliquota?: string | null };
   pis?: { aliquota?: string | null };
   cofins?: { aliquota?: string | null };
   ibsCbs?: {
@@ -51,6 +59,8 @@ const ICMS_REDUCAO     = ['20', '51', '70', '90', '900'];
 const ICMS_FCP         = ['00', '10', '20', '51', '70', '90'];
 const ICMS_ST          = ['10', '30', '70', '90', '201', '202', '203', '900'];
 const CREDITO_SIMPLES  = ['101', '201'];
+const ICMS_EFETIVO     = ['60', '500'];
+export const IPI_CST   = ['00', '01', '02', '03', '04', '05', '49', '50', '51', '52', '53', '54', '55', '99'];
 
 const s = (v: unknown) => (v === undefined || v === null ? '' : String(v).trim());
 const dec = (v: unknown) => s(v).replace(',', '.');
@@ -77,6 +87,8 @@ export function normalizeTemplate(input: any): FiscalTemplateData {
       modalidadeBase: opt(i.icmsSt?.modalidadeBase), reducaoBase: optDec(i.icmsSt?.reducaoBase), aliquota: optDec(i.icmsSt?.aliquota),
       mva: optDec(i.icmsSt?.mva), fcp: optDec(i.icmsSt?.fcp),
     },
+    icmsEfetivo: { reducaoBase: optDec(i.icmsEfetivo?.reducaoBase), aliquota: optDec(i.icmsEfetivo?.aliquota) },
+    ipi: { aliquota: optDec(i.ipi?.aliquota) },
     pis: { aliquota: optDec(i.pis?.aliquota) },
     cofins: { aliquota: optDec(i.cofins?.aliquota) },
     ibsCbs: {
@@ -85,6 +97,7 @@ export function normalizeTemplate(input: any): FiscalTemplateData {
     },
     cfops: (Array.isArray(i.cfops) ? i.cfops : []).map((c: any) => ({
       cfop: s(c?.cfop).replace(/\D/g, ''), icmsSituacao: s(c?.icmsSituacao), pisSituacao: s(c?.pisSituacao), cofinsSituacao: s(c?.cofinsSituacao),
+      ipiSituacao: s(c?.ipiSituacao), excluirIcmsBasePisCofins: c?.excluirIcmsBasePisCofins === true,
     })),
     extra: i.extra && typeof i.extra === 'object' ? i.extra : null,
   };
@@ -104,6 +117,10 @@ export function resolveTemplate(t: FiscalTemplateData, cfop?: string | null): Fi
     if (ICMS_FCP.includes(st)) put('fcp_percentual', t.icms?.fcp);
   }
   if (CREDITO_SIMPLES.includes(st)) put('icms_aliquota_credito_simples', t.icms?.aliquotaCreditoSimples);
+  if (ICMS_EFETIVO.includes(st)) {
+    put('icms_reducao_base_calculo_efetiva', t.icmsEfetivo?.reducaoBase);
+    put('icms_aliquota_efetiva', t.icmsEfetivo?.aliquota);
+  }
   if (ICMS_ST.includes(st)) {
     put('icms_modalidade_base_calculo_st', t.icmsSt?.modalidadeBase);
     put('icms_reducao_base_calculo_st', t.icmsSt?.reducaoBase);
@@ -124,6 +141,10 @@ export function resolveTemplate(t: FiscalTemplateData, cfop?: string | null): Fi
       ...(s(t.creditoPresumido?.percentual) ? { percentual: t.creditoPresumido!.percentual } : {}),
     }];
   }
+  // Internos (não vão à Focus): IPI e a exclusão do ICMS da base do PIS/COFINS
+  put('interno_ipi_aliquota', t.ipi?.aliquota);
+  put('interno_ipi_situacao', row?.ipiSituacao);
+  if (row?.excluirIcmsBasePisCofins) extra.interno_excluir_icms_base_pis_cofins = true;
   put('ibs_uf_aliquota', t.ibsCbs?.ibsUfAliquota);
   put('ibs_mun_aliquota', t.ibsCbs?.ibsMunAliquota);
   put('cbs_aliquota', t.ibsCbs?.cbsAliquota);
@@ -154,6 +175,7 @@ export function validateTemplate(t: FiscalTemplateData): FiscalIssue[] {
   }
   const known = [...ICMS_CST_NORMAL, ...ICMS_CSOSN_SIMPLES] as readonly string[];
   for (const c of t.cfops) if (c.icmsSituacao && !known.includes(c.icmsSituacao)) err(`cfops.${c.cfop}`, `CFOP ${c.cfop}: CST/CSOSN de ICMS inválido`);
+  for (const c of t.cfops) if (c.ipiSituacao && !IPI_CST.includes(c.ipiSituacao)) err(`cfops.${c.cfop}`, `CFOP ${c.cfop}: CST do IPI inválido`);
 
   // Formato dos campos — resolve cada CFOP e reaproveita as validações do item.
   const dedupe = new Set<string>();
@@ -175,6 +197,9 @@ export function validateTemplate(t: FiscalTemplateData): FiscalIssue[] {
   checkPct('icmsSt.reducaoBase', t.icmsSt?.reducaoBase, 'Redução da base ICMS ST');
   checkPct('icmsSt.mva', t.icmsSt?.mva, 'MVA');
   checkPct('icmsSt.fcp', t.icmsSt?.fcp, 'FCP ST');
+  checkPct('icmsEfetivo.reducaoBase', t.icmsEfetivo?.reducaoBase, 'Redução da base do ICMS efetivo');
+  checkPct('icmsEfetivo.aliquota', t.icmsEfetivo?.aliquota, 'Alíquota do ICMS efetivo');
+  checkPct('ipi.aliquota', t.ipi?.aliquota, 'Alíquota IPI');
   checkPct('pis.aliquota', t.pis?.aliquota, 'Alíquota PIS');
   checkPct('cofins.aliquota', t.cofins?.aliquota, 'Alíquota COFINS');
   checkPct('creditoPresumido.percentual', t.creditoPresumido?.percentual, 'Percentual de crédito presumido');

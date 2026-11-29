@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { comandasApi, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi } from '@/services/api';
 import CurrencyInput from '@/components/CurrencyInput';
+import MenuItemPicker from '@/components/MenuItemPicker';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import FiscalNfcePanel from '@/components/FiscalNfcePanel';
 
@@ -12,7 +13,6 @@ type Payment   = { method: string; amount: string };
 
 // Ícones das formas padrão; formas cadastradas depois aparecem sem ícone.
 const PAY_ICONS: Record<string,string> = { CASH:'💵', CARD:'💳', PIX:'🟢', VOUCHER:'🎟️' };
-const CAT_LABEL: Record<string,string> = { kitchen:'🍱 Cozinha', bar:'🍺 Bar', cashier:'💰 Caixa' };
 
 function PillBtn({ children, onClick, variant='primary', disabled=false, small=false }:any) {
   const styles: Record<string,any> = {
@@ -138,6 +138,9 @@ export default function Caixa() {
   // Gorjeta compulsória de 10% aplicada por padrão; caixa pode remover ou editar (% ou R$)
   const [surcharge, setSurcharge] = useState<{ type: 'percent'|'fixed'|''; value: string }>({ type:'percent', value:'10' });
   const [payments,  setPayments]  = useState<Payment[]>([{ method:'CASH', amount:'' }]);
+  // Enquanto o operador não mexe nos valores, a 1ª forma de pagamento acompanha o total
+  // (gorjeta, desconto, voucher...). Ao digitar, dividir ou adicionar outra forma, deixa de acompanhar.
+  const [amountTouched, setAmountTouched] = useState(false);
   const { activeMethods, labelOf } = usePaymentMethods();
   const payLabel = (code: string) => `${PAY_ICONS[code] ? `${PAY_ICONS[code]} ` : ''}${labelOf(code)}`;
   // Enquanto a lista carrega, oferece ao menos Dinheiro (forma padrão das linhas de pagamento)
@@ -167,9 +170,6 @@ export default function Caixa() {
   // Adicionar itens pela tela do caixa
   const [showAddItems, setShowAddItems]     = useState(false);
   const [menuItems, setMenuItems]           = useState<any[]>([]);
-  const [addCat, setAddCat]                 = useState<string|null>(null);
-  const [addSubCat, setAddSubCat]           = useState<string|null>(null);
-  const [addSearch, setAddSearch]           = useState('');
   const [addCart, setAddCart]               = useState<{ item:any; qty:number; notes:string }[]>([]);
   const [askPrint, setAskPrint]             = useState(false);
   const [addingItems, setAddingItems]       = useState(false);
@@ -223,28 +223,7 @@ export default function Caixa() {
 
   useEffect(() => { load(); }, [load]);
 
-  const addCategories = [...new Set(menuItems.map((i:any) => i.category))] as string[];
-  const addCurCat     = addCat ?? addCategories[0];
-
-  function selectAddCat(c: string) {
-    setAddCat(c);
-    setAddSubCat(null);
-  }
-
-  // Submenu de categorias do cardápio dentro do grupo Cozinha/Bar selecionado.
-  const addSubCategories = (() => {
-    const byId = new Map<string, { id:string; name:string; sortOrder:number }>();
-    menuItems
-      .filter((i:any) => i.category === addCurCat && i.available && i.menuCategory)
-      .forEach((i:any) => { if (!byId.has(i.menuCategory.id)) byId.set(i.menuCategory.id, i.menuCategory); });
-    return [...byId.values()].sort((a,b) => a.sortOrder - b.sortOrder);
-  })();
-
-  // Busca global: ignora categoria/subcategoria e procura em Cozinha + Bar + Caixa.
-  const isAddSearching = addSearch.trim().length > 0;
-  const addVisible = isAddSearching
-    ? menuItems.filter((i:any) => i.available && i.name.toLowerCase().includes(addSearch.trim().toLowerCase()))
-    : menuItems.filter((i:any) => i.category === addCurCat && i.available && (!addSubCat || i.categoryId === addSubCat));
+  const addAvailableItems = menuItems.filter((i:any) => i.available);
 
   const subtotal   = (comanda?.items ?? []).reduce((s:number,i:any) => s + i.quantity * parseFloat(i.unitPrice), 0);
   const discRaw    = discount.type === 'percent' ? subtotal * (parseFloat(discount.value)||0) / 100 : (parseFloat(discount.value)||0);
@@ -302,17 +281,31 @@ export default function Caixa() {
   const remaining  = Math.max(0, total - paidTotal);
   const change     = Math.max(0, paidTotal - total);
 
-  function addPayment() { setPayments(p => [...p, { method:'CASH', amount:'' }]); }
+  // Pré-preenche o valor a pagar com o total (atualiza se o total mudar antes de o operador editar)
+  useEffect(() => {
+    if (amountTouched) return;
+    setPayments((p) => (p.length === 1
+      ? [{ ...p[0], amount: total > 0 ? total.toFixed(2) : '' }]
+      : p));
+  }, [total, amountTouched]);
+
+  // Nova forma de pagamento já vem com o que falta pagar
+  function addPayment() {
+    setAmountTouched(true);
+    setPayments(p => [...p, { method:'CASH', amount: remaining > 0.009 ? remaining.toFixed(2) : '' }]);
+  }
   function removePayment(idx:number) { setPayments(p => p.filter((_,i)=>i!==idx)); }
   function updatePayment(idx:number, field:'method'|'amount', val:string) {
     setPayments(p => { const n=[...p]; n[idx]={...n[idx],[field]:val}; return n; });
   }
   function splitEqually() {
+    setAmountTouched(true);
     const n = payments.length;
     const each = (total/n).toFixed(2);
     setPayments(p => p.map(x => ({ ...x, amount:each })));
   }
   function fillRemaining(idx:number) {
+    setAmountTouched(true);
     const othersPaid = payments.reduce((s,p,i) => i===idx?s:s+(parseFloat(p.amount)||0), 0);
     const amt = Math.max(0, total - othersPaid).toFixed(2);
     updatePayment(idx, 'amount', amt);
@@ -359,13 +352,20 @@ export default function Caixa() {
 
   // ── Adicionar itens ────────────────────────────────────────────────────
 
+  // Comanda recém-aberta pela tela principal (Nova comanda) chega com ?adicionar=1:
+  // abre o "Adicionar itens" direto e limpa o parâmetro (não reabre ao atualizar a página).
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (!comanda || searchParams.get('adicionar') !== '1') return;
+    setSearchParams({}, { replace: true });
+    openAddItems();
+  }, [comanda, searchParams]);
+
   function openAddItems() {
     setShowAddItems(true);
     setAddCart([]);
     setAddItemsError('');
     setAskPrint(false);
-    setAddSubCat(null);
-    setAddSearch('');
     if (!menuItems.length) menuApi.list().then((d:any) => setMenuItems(d)).catch(()=>{});
   }
 
@@ -1017,9 +1017,10 @@ export default function Caixa() {
                 </select>
                 <div style={{ display:'flex', gap:6, alignItems:'center' }}>
                   <CurrencyInput value={p.amount}
-                    onChange={v=>updatePayment(idx,'amount',v)}
+                    onChange={v=>{ setAmountTouched(true); updatePayment(idx,'amount',v); }}
                     placeholder="0,00"
-                    style={{ width:90, border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'10px 12px', fontWeight:700, fontSize:14, textAlign:'right', outline:'none' }} />
+                    aria-label={`Valor pago em ${payLabel(p.method)}`}
+                    style={{ width:110, border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'10px 12px', fontWeight:700, fontSize:14, textAlign:'right', outline:'none' }} />
                   <button onClick={()=>fillRemaining(idx)} title="Completar restante"
                     style={{ background:`${BRAND.navy}15`, border:'none', borderRadius:8, padding:'8px 10px', cursor:'pointer', fontWeight:700, fontSize:13, color:BRAND.navy }}>
                     ↓
@@ -1128,7 +1129,8 @@ export default function Caixa() {
       {showAddItems && (
         <div style={{ position:'fixed', inset:0, background:'rgba(13,27,42,.85)', display:'flex', alignItems:'flex-end', justifyContent:'center', zIndex:160 }}
           onClick={e=>{ if (e.target === e.currentTarget && !askPrint) setShowAddItems(false); }}>
-          <div style={{ background:BRAND.cream, borderRadius:'24px 24px 0 0', borderTop:`3px solid ${BRAND.navy}`, padding:'24px 20px 40px', width:'100%', maxWidth:960, maxHeight:'85vh', overflowY:'auto' }}>
+          {/* Altura FIXA: trocar de categoria ou buscar não muda o tamanho da janela */}
+          <div style={{ background:BRAND.cream, borderRadius:'24px 24px 0 0', borderTop:`3px solid ${BRAND.navy}`, padding:'20px 20px 24px', width:'100%', maxWidth:960, height:'85vh', display:'flex', flexDirection:'column', boxSizing:'border-box' }}>
             {!askPrint ? (
               <>
                 <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
@@ -1136,82 +1138,17 @@ export default function Caixa() {
                   <button onClick={()=>setShowAddItems(false)} style={{ background:'none', border:'none', fontSize:22, cursor:'pointer', color:BRAND.navy }}>✕</button>
                 </div>
 
-                <div style={{ position:'relative', marginBottom:14 }}>
-                  <input
-                    value={addSearch}
-                    onChange={e=>setAddSearch(e.target.value)}
-                    placeholder="🔍 Buscar item do cardápio…"
-                    style={{ width:'100%', boxSizing:'border-box', border:'1.5px solid #ddd', borderRadius:8, padding:'10px 36px 10px 12px', fontSize:14, outline:'none', fontFamily:'inherit' }}
+                <div style={{ flex:1, minHeight:0, marginBottom:12 }}>
+                  <MenuItemPicker
+                    items={addAvailableItems}
+                    countOf={(id) => addCart.filter(c => c.item.id === id).reduce((n,c) => n + c.qty, 0)}
+                    onPick={addToCart}
+                    theme="light"
                   />
-                  {addSearch && (
-                    <button onClick={()=>setAddSearch('')} aria-label="Limpar busca" style={{
-                      position:'absolute', top:'50%', right:10, transform:'translateY(-50%)',
-                      background:'none', border:'none', color:'#999', fontSize:18, cursor:'pointer', lineHeight:1,
-                    }}>×</button>
-                  )}
-                </div>
-
-                {!isAddSearching && (
-                <div style={{ display:'flex', gap:8, marginBottom:8, overflowX:'auto' }}>
-                  {addCategories.map((c:string) => (
-                    <button key={c} onClick={()=>selectAddCat(c)} style={{
-                      flexShrink:0, padding:'8px 16px', borderRadius:999, cursor:'pointer', fontWeight:700, fontSize:13, fontFamily:'inherit',
-                      border:`2px solid ${addCurCat===c ? BRAND.orange : '#ddd'}`,
-                      background: addCurCat===c ? BRAND.orange : '#fff',
-                      color:       addCurCat===c ? '#fff' : BRAND.navy,
-                    }}>
-                      {CAT_LABEL[c] ?? c}
-                    </button>
-                  ))}
-                </div>
-                )}
-
-                {!isAddSearching && addSubCategories.length > 0 && (
-                  <div style={{ display:'flex', gap:6, marginBottom:14, overflowX:'auto' }}>
-                    <button onClick={()=>setAddSubCat(null)} style={{
-                      flexShrink:0, padding:'6px 14px', borderRadius:999, cursor:'pointer', fontWeight:700, fontSize:12, fontFamily:'inherit',
-                      border:`1.5px solid ${!addSubCat ? BRAND.navy : '#ddd'}`,
-                      background: !addSubCat ? BRAND.navy : '#fff',
-                      color:       !addSubCat ? BRAND.yellow : '#666',
-                    }}>
-                      Todas
-                    </button>
-                    {addSubCategories.map((sc:any) => (
-                      <button key={sc.id} onClick={()=>setAddSubCat(sc.id)} style={{
-                        flexShrink:0, padding:'6px 14px', borderRadius:999, cursor:'pointer', fontWeight:700, fontSize:12, fontFamily:'inherit',
-                        border:`1.5px solid ${addSubCat===sc.id ? BRAND.navy : '#ddd'}`,
-                        background: addSubCat===sc.id ? BRAND.navy : '#fff',
-                        color:       addSubCat===sc.id ? BRAND.yellow : '#666',
-                      }}>
-                        {sc.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10, marginBottom:16 }}>
-                  {addVisible.map((item:any) => {
-                    const inCart = addCart.filter(c => c.item.id === item.id).reduce((s,c) => s+c.qty, 0);
-                    return (
-                      <button key={item.id} onClick={()=>addToCart(item)} style={{
-                        position:'relative', background:'#fff', border:`2px solid ${inCart ? BRAND.orange : '#ddd'}`, borderRadius:12,
-                        padding:'12px 10px', textAlign:'left', cursor:'pointer', fontFamily:'inherit',
-                      }}>
-                        {inCart > 0 && <span style={{ position:'absolute', top:-6, right:-6, background:BRAND.orange, color:'#fff', borderRadius:999, width:20, height:20, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:900 }}>{inCart}</span>}
-                        <div style={{ fontWeight:700, fontSize:13, color:BRAND.navy }}>{item.name}</div>
-                        <div style={{ fontWeight:900, fontSize:13, color:BRAND.orange, marginTop:4 }}>{fmtBRL(item.price)}</div>
-                      </button>
-                    );
-                  })}
-                  {!addVisible.length && (
-                    <p style={{ color:'#aaa', fontSize:13, gridColumn:'1 / -1' }}>
-                      {isAddSearching ? `Nenhum item encontrado para "${addSearch.trim()}"` : 'Nenhum item disponível nesta categoria'}
-                    </p>
-                  )}
                 </div>
 
                 {addCart.length > 0 && (
-                  <div style={{ background:'#fff', borderRadius:12, border:`1.5px solid ${BRAND.navy}`, padding:12, marginBottom:16 }}>
+                  <div style={{ flexShrink:0, maxHeight:'22vh', overflowY:'auto', background:'#fff', borderRadius:12, border:`1.5px solid ${BRAND.navy}`, padding:12, marginBottom:12 }}>
                     {addCart.map((c,idx) => (
                       <div key={idx} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'6px 0', borderBottom: idx < addCart.length-1 ? '1px solid #f0ebe5' : 'none' }}>
                         <div>
@@ -1230,9 +1167,11 @@ export default function Caixa() {
                 )}
 
                 {addItemsError && <p style={{ color:BRAND.red, fontSize:13, fontWeight:700, marginBottom:12 }}>{addItemsError}</p>}
-                <PillBtn onClick={()=>setAskPrint(true)} disabled={!addCart.length}>
-                  Continuar ({addCart.reduce((s,c)=>s+c.qty,0)} itens)
-                </PillBtn>
+                <div style={{ flexShrink:0 }}>
+                  <PillBtn onClick={()=>setAskPrint(true)} disabled={!addCart.length}>
+                    Continuar ({addCart.reduce((s,c)=>s+c.qty,0)} itens)
+                  </PillBtn>
+                </div>
               </>
             ) : (
               <>

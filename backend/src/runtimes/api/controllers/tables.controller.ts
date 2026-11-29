@@ -16,6 +16,30 @@ export class TablesController {
   @RequirePermission('configuracoes')
   create(@Body() b: { type: string; number: number; capacity?: number }) { return this.tables.create(b); }
 
+  // Rotas fixas ANTES das com :id (senão PUT /tables/qr-settings cairia em PUT /tables/:id)
+  /** Validade do código de acesso gerado a cada leitura do QR (padrão 15h). */
+  @Get('qr-settings')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  qrSettings() { return this.tables.getQrSettings(); }
+
+  @Put('qr-settings')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  saveQrSettings(@Body() b: { accessHours?: number }) { return this.tables.saveQrSettings(b); }
+
+  /** Código do QR Code do cardápio digital (só admin — nunca vai na listagem aberta). */
+  @Get(':id/qr')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  qr(@Param('id') id: string) { return this.tables.getQrToken(id); }
+
+  /** Gera um novo código: o QR impresso anterior deixa de funcionar. */
+  @Post(':id/qr/rotate')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('configuracoes')
+  rotateQr(@Param('id') id: string) { return this.tables.rotateQrToken(id); }
+
   @Put(':id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermission('configuracoes')

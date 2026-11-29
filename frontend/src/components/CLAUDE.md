@@ -10,6 +10,8 @@ Componentes reutilizáveis entre páginas (não são rotas).
 | `CurrencyInput.tsx`     | Campo padrão para digitar valores em R$                     |
 | `FiscalNfcePanel.tsx`   | Emitir/consultar/imprimir NFC-e de uma comanda fechada (Caixa); some com o fiscal desligado |
 | `ImageCropper.tsx`     | Enquadramento (arrastar/zoom) + otimização de foto no navegador (800×800 WebP, ~≤250 KB) antes do upload |
+| `MenuItemPicker.tsx`   | Seletor de itens do "Adicionar itens" (Caixa e Garçom): lista única agrupada por categoria, botões de categoria como âncoras de rolagem + scroll-spy, busca; ocupa 100% da altura do pai (o pai fixa a altura) |
+| `NewComandaModal.tsx`  | "Nova comanda" do Painel: escolhe a mesa → nome do cliente → abre `/caixa/:id?adicionar=1` (Caixa já abre o Adicionar itens) |
 
 ## CurrencyInput — padrão obrigatório para valores em R$
 Todo campo onde o operador digita um valor em Reais deve usar
@@ -29,11 +31,12 @@ import CurrencyInput from '@/components/CurrencyInput';
 ```
 
 Comportamento embutido (não precisa reimplementar em cada tela):
+- **Máscara de centavos** (padrão de PDV): os dígitos entram pela direita e as 2 casas são automáticas —
+  digitar `1234` mostra `12,34`; `Backspace` volta para `1,23`. Exibe com separador de milhar (`1.234,56`).
 - Seleciona todo o conteúdo ao focar (`onFocus` → `select()`), para que digitar sobrescreva.
-- Aceita `,` ou `.` como separador decimal digitado; normaliza para `.` internamente.
-- Limita a 2 casas decimais enquanto digita; formata para exatamente 2 casas ao perder o foco (`10` → `10.00`).
-- Descarta caracteres não numéricos (inclusive `-`, então valores negativos nunca chegam a ser digitados).
-- O valor armazenado no estado (`value`/`onChange`) é sempre uma string com `.`, pronta para `Number()`/`parseFloat()` — nenhum código a jusante precisa mudar.
+- Ignora tudo que não for dígito (inclusive `-`, então valores negativos nunca chegam a ser digitados); até 999.999.999,99.
+- O valor armazenado no estado (`value`/`onChange`) é sempre uma string com `.` e 2 casas (`"12.34"`), ou `''` vazio —
+  pronta para `Number()`/`parseFloat()`. Valores iniciais como `"38"` são exibidos como `38,00`.
 
 **Não usar `CurrencyInput` para:** percentuais, quantidades, ou qualquer campo numérico que não seja R$ — esses continuam com `<input type="number">` nativo.
 

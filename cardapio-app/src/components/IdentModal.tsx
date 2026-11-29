@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import type { QrTable } from '../lib/qrTable';
+import { isQrTableUsable, isQrTableExpired, type QrTable } from '../lib/qrTable';
 import { APP_MAX_WIDTH, C, FONT, RADIUS, SHADOW, formatPrice } from '../theme';
 import { IconBag, IconTable } from './Icons';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onConfirm: (customerName: string, tableNumber: string) => Promise<void>;
+  onConfirm: (customerName: string) => Promise<void>;
   qrTable?: QrTable | null;
   /** Resumo exibido acima do botão ("3 itens · R$ 120,00"). */
   itemCount: number;
@@ -20,7 +20,6 @@ export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCoun
   const [customerName, setCustomerName] = useState(() => {
     try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; }
   });
-  const [tableNumber, setTableNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -40,15 +39,15 @@ export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCoun
       setError('Informe seu nome para chamarmos você.');
       return;
     }
-    if (!qrTable && (!tableNumber.trim() || isNaN(Number(tableNumber)))) {
-      setError('Informe o número da sua mesa.');
+    if (!isQrTableUsable(qrTable ?? null)) {
+      setError('Escaneie o QR Code da sua mesa para fazer o pedido.');
       return;
     }
     setLoading(true);
     try {
       try { localStorage.setItem(NAME_KEY, customerName.trim()); } catch { /* armazenamento indisponível */ }
       // Mesa identificada pelo QR Code: o tableId é resolvido no App a partir da sessão
-      await onConfirm(customerName.trim(), tableNumber.trim());
+      await onConfirm(customerName.trim());
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erro ao enviar pedido. Tente novamente.');
       setLoading(false);
@@ -122,12 +121,12 @@ export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCoun
               disabled={loading}
               autoFocus={!customerName}
               autoComplete="given-name"
-              enterKeyHint={qrTable ? 'send' : 'next'}
+              enterKeyHint="send"
               maxLength={60}
             />
           </div>
 
-          {qrTable ? (
+          {isQrTableUsable(qrTable ?? null) ? (
             <div>
               <span style={label}>Mesa</span>
               <div
@@ -143,28 +142,25 @@ export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCoun
                 }}
               >
                 <IconTable size={20} />
-                {qrTable.label || 'Identificada pelo QR Code'}
+                {qrTable!.label || 'Identificada pelo QR Code'}
                 <span style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 500 }}>✓ via QR Code</span>
               </div>
+              <p style={{ margin: '6px 2px 0', fontSize: 12, color: C.textMuted }}>
+                Mudou de mesa? Chame o atendente para fazer a troca.
+              </p>
             </div>
           ) : (
-            <div>
-              <label style={label} htmlFor="tableNumber">Número da mesa</label>
-              <input
-                id="tableNumber"
-                style={input}
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                placeholder="Ex.: 5"
-                value={tableNumber}
-                onChange={(e) => setTableNumber(e.target.value.replace(/\D/g, ''))}
-                onFocus={(e) => (e.currentTarget.style.borderColor = C.primary)}
-                onBlur={(e) => (e.currentTarget.style.borderColor = C.border)}
-                disabled={loading}
-                enterKeyHint="send"
-                maxLength={4}
-              />
+            <div role="alert" style={{ background: '#FFF4E5', border: '1px solid #FFD8A8', borderRadius: 14, padding: '14px 16px', fontSize: 14, color: '#8A4B00', lineHeight: 1.5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 4 }}>
+                <IconTable size={20} /> {qrTable?.invalid ? 'QR Code desatualizado' : isQrTableExpired(qrTable ?? null) ? 'Seu acesso à mesa expirou' : qrTable?.pendingQr ? 'Identificando sua mesa…' : 'Escaneie o QR Code da sua mesa'}
+              </div>
+              {qrTable?.invalid
+                ? 'Este QR Code não é mais válido. Peça ao atendente o QR Code atual da mesa.'
+                : isQrTableExpired(qrTable ?? null)
+                  ? 'Por segurança, o acesso pelo QR Code vale por algumas horas. Escaneie o QR Code da mesa novamente para continuar.'
+                  : qrTable?.pendingQr
+                    ? 'Aguarde um instante enquanto confirmamos a mesa do QR Code. Se demorar, verifique sua conexão.'
+                    : 'Para fazer o pedido, abra o cardápio pelo QR Code que está na sua mesa. Se não encontrar, chame o atendente.'}
             </div>
           )}
 
@@ -176,13 +172,13 @@ export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCoun
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !isQrTableUsable(qrTable ?? null)}
             style={{
               height: 56,
               marginTop: 4,
               border: 'none',
               borderRadius: RADIUS.pill,
-              background: loading ? '#FFB49C' : C.primary,
+              background: !isQrTableUsable(qrTable ?? null) ? '#D9D9D9' : loading ? '#FFB49C' : C.primary,
               color: '#fff',
               boxShadow: SHADOW.button,
               fontFamily: FONT,

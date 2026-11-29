@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
+import * as sharp from 'sharp';
+import { randomBytes } from 'crypto';
 import { RedisService } from '@/shared/infrastructure/cache/redis.service';
 import { WEBSOCKET_PUBLISHER_PORT, WebSocketPublisherPort } from '@/shared/application/contracts/websocket-publisher.port';
 import { PrintingService } from '@/modules/ponto-de-venda/application/use-cases/printing.service';
@@ -39,14 +41,37 @@ export class CardapioDigitalService {
   // ── GET /cardapio/menu ────────────────────────────────────────────────────
 
   async getMenu() {
+    // As fotos NÃO vão no JSON (eram ~99% dos bytes: 5,9 MB para 124 itens). O item traz
+    // só a URL da foto, versionada por updatedAt; a VPS busca/cacheia cada imagem em
+    // GET /cardapio/images/:id e o navegador guarda por 1 ano (a URL muda quando a foto muda).
     const [items, categories] = await Promise.all([
       this.prisma.menuItem.findMany({
         where: { available: true },
-        include: { menuCategory: true, ...OPTION_GROUPS_INCLUDE },
+        select: {
+          id: true, name: true, description: true, price: true, category: true, categoryId: true,
+          available: true, sortOrder: true, optionGroupOrder: true, updatedAt: true,
+          ...OPTION_GROUPS_INCLUDE,
+        },
         orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
       }),
       this.prisma.menuCategory.findMany({ orderBy: { sortOrder: 'asc' } }),
     ]);
+    // Quais itens têm foto e se ela é externa (http) — sem carregar o conteúdo das fotos embutidas
+    const withPhoto = await this.prisma.menuItem.findMany({
+      where:  { available: true, imageUrl: { not: null } },
+      select: { id: true, imageUrl: false, updatedAt: true },
+    });
+    const external = await this.prisma.menuItem.findMany({
+      where:  { available: true, imageUrl: { startsWith: 'http' } },
+      select: { id: true, imageUrl: true },
+    });
+    const externalById = new Map(external.map((e) => [e.id, e.imageUrl]));
+    const photoVersion = new Map(withPhoto.map((p) => [p.id, p.updatedAt.getTime().toString(36)]));
+    const photoUrl = (id: string) => {
+      if (externalById.has(id)) return externalById.get(id) ?? null;
+      const v = photoVersion.get(id);
+      return v ? `/api/menu/images/${id}?v=${v}` : null;
+    };
 
     return {
       // Vitrine do app (boas-vindas, ofertas, destaques, avaliações, favoritos) —
@@ -66,7 +91,7 @@ export class CardapioDigitalService {
         categoryId: item.categoryId ?? null,
         available: item.available,
         sortOrder: item.sortOrder,
-        imageUrl: item.imageUrl ?? null,
+        imageUrl: photoUrl(item.id),
         optionGroups: orderGroups(item.optionGroups as any[], item.optionGroupOrder).map((g: any) => ({
           id: g.id,
           name: g.name,
@@ -76,6 +101,23 @@ export class CardapioDigitalService {
         })),
       })),
     };
+  }
+
+  // ── GET /cardapio/images/:id ──────────────────────────────────────────────
+
+  /**
+   * Foto do item em binário (para a VPS cachear). size 'sm' = miniatura de 320px para os
+   * cards (as fotos têm 800px e os cards exibem ~112px); 'lg' = foto como foi salva.
+   */
+  async getImage(id: string, size: 'sm' | 'lg'): Promise<{ contentType: string; body: Buffer } | null> {
+    const item = await this.prisma.menuItem.findUnique({ where: { id }, select: { imageUrl: true } });
+    const value = item?.imageUrl;
+    if (!value || !value.startsWith('data:image/')) return null;
+    const contentType = value.slice(5, value.indexOf(';'));
+    const body = Buffer.from(value.slice(value.indexOf(',') + 1), 'base64');
+    if (size === 'lg') return { contentType, body };
+    const thumb = await sharp(body).resize(320, 320, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 72 }).toBuffer();
+    return { contentType: 'image/webp', body: thumb };
   }
 
   // Soma ao preço base do item o valor das opções selecionadas — a fonte da
@@ -109,21 +151,69 @@ export class CardapioDigitalService {
     return { menuItem, unitPrice: base + extra };
   }
 
+  // ── POST /cardapio/mesa/acesso ────────────────────────────────────────────
+
+  /**
+   * Leitura do QR permanente da mesa → código de acesso ALEATÓRIO gerado aqui, válido por
+   * N horas (Admin › Configurações › Mesas e Comandas; padrão 15h). O app só guarda este
+   * código (nunca o do QR) e o usa para pedir; vencido, o cliente escaneia o QR de novo.
+   */
+  async createMesaAccess(qrToken: string) {
+    const table = await this.tableByQrToken(qrToken);
+    if (!table) throw new NotFoundException('QR Code inválido ou desatualizado. Peça ajuda ao atendente.');
+
+    const row = await this.prisma.systemConfig.findUnique({ where: { key: 'mesa_qr_acesso_horas' } });
+    const hours = Number(row?.value) > 0 ? Number(row?.value) : 15;
+    const code = randomBytes(16).toString('base64url'); // 22 caracteres, 128 bits
+    const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
+
+    await this.prisma.tableAccessSession.create({ data: { code, tableId: table.id, expiresAt } });
+    // Limpeza oportunista: apaga códigos vencidos há mais de 1 dia
+    this.prisma.tableAccessSession
+      .deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } })
+      .catch(() => undefined);
+
+    return { code, label: table.label, expiresAt: expiresAt.toISOString() };
+  }
+
+  /** Mesa de um código de acesso. `expired` diferencia vencido de inexistente (mensagem ao cliente). */
+  private async tableByAccessCode(code: string): Promise<{ table: any | null; expired: boolean }> {
+    if (!/^[A-Za-z0-9_-]{16,32}$/.test(code ?? '')) return { table: null, expired: false };
+    const session = await this.prisma.tableAccessSession.findUnique({ where: { code } });
+    if (!session) return { table: null, expired: false };
+    if (session.expiresAt.getTime() <= Date.now()) return { table: null, expired: true };
+    return { table: await this.prisma.table.findUnique({ where: { id: session.tableId } }), expired: false };
+  }
+
+  private async tableByQrToken(token: string) {
+    if (!/^[A-Za-z0-9_-]{8,32}$/.test(token ?? '')) return null;
+    const row = await this.prisma.tableQrToken.findUnique({ where: { token } });
+    return row ? this.prisma.table.findUnique({ where: { id: row.tableId } }) : null;
+  }
+
   // ── POST /cardapio/pedido ─────────────────────────────────────────────────
 
   async createPedido(dto: {
     customerName: string;
+    tableToken?: string;
     tableId?: string;
     tableNumber?: string;
     items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>;
   }) {
-    // tableId vem do QR Code (identifica mesa/balcão/mesa externa sem ambiguidade).
-    // tableNumber é o fallback manual legado — assume tipo "MESA".
-    const table = dto.tableId
-      ? await this.prisma.table.findUnique({ where: { id: dto.tableId } })
-      : dto.tableNumber
-        ? await this.prisma.table.findFirst({ where: { type: 'MESA' as any, number: Number(dto.tableNumber) } })
-        : null;
+    // tableToken: código de ACESSO temporário (gerado na leitura do QR) — único caminho do app atual.
+    // tableId: QR Code antigo (?mesa=<id>), aceito até os QR impressos serem trocados.
+    // tableNumber: digitação manual legada (o app não oferece mais).
+    let table: any = null;
+    if (dto.tableToken) {
+      const found = await this.tableByAccessCode(dto.tableToken);
+      if (found.expired) throw new BadRequestException('Seu acesso à mesa expirou. Escaneie o QR Code da mesa novamente.');
+      if (!found.table) throw new BadRequestException('QR Code inválido ou desatualizado. Peça ajuda ao atendente.');
+      table = found.table;
+    } else if (dto.tableId) {
+      table = await this.prisma.table.findUnique({ where: { id: dto.tableId } });
+    } else if (dto.tableNumber) {
+      table = await this.prisma.table.findFirst({ where: { type: 'MESA' as any, number: Number(dto.tableNumber) } });
+    }
 
     // Validate items and snapshot prices
     const enrichedItems: Array<{

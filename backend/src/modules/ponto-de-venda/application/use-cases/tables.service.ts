@@ -3,6 +3,10 @@ import { TABLE_REPOSITORY_PORT, TableRepositoryPort } from '@/modules/ponto-de-v
 import { RedisService } from '@/shared/infrastructure/cache/redis.service';
 import { SyncService }  from '@/modules/sync/application/use-cases/sync.service';
 import { uuidv7 }       from 'uuidv7';
+import { randomBytes } from 'crypto';
+
+/** Validade padrão do código de acesso gerado a cada leitura do QR da mesa. */
+export const DEFAULT_ACCESS_HOURS = 15;
 
 const TABLE_TYPES = ['MESA', 'BALCAO', 'MESA_EXTERNA'] as const;
 type TableType = (typeof TABLE_TYPES)[number];
@@ -40,6 +44,48 @@ export class TablesService {
     private readonly redis: RedisService,
     private readonly sync:  SyncService,
   ) {}
+
+  // ── QR Code do cardápio digital ──────────────────────────────────────────
+  // O QR leva só um código aleatório (https://…/m/<token>): não expõe mesa nem ID e
+  // não dá para "chutar" o de outra mesa. Gerado na primeira vez que o admin abre o QR.
+
+  private newQrToken() {
+    return randomBytes(9).toString('base64url'); // 12 caracteres, 72 bits
+  }
+
+  async getQrToken(id: string) {
+    const table = await this.repo.findById(id);
+    if (!table) throw new NotFoundException(`Mesa ${id} não encontrada`);
+    let token = await this.repo.findQrToken(id);
+    if (!token) {
+      token = this.newQrToken();
+      await this.repo.saveQrToken(id, token);
+    }
+    return { tableId: id, label: table.label, token };
+  }
+
+  // ── Validade do código de acesso (Admin › Configurações › Mesas e Comandas) ──
+  async getQrSettings() {
+    return { accessHours: (await this.repo.getAccessHours()) ?? DEFAULT_ACCESS_HOURS, defaultAccessHours: DEFAULT_ACCESS_HOURS };
+  }
+
+  async saveQrSettings(dto: { accessHours?: number }) {
+    const hours = Number(dto.accessHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 72) {
+      throw new BadRequestException('A validade deve ser um número inteiro de 1 a 72 horas');
+    }
+    await this.repo.setAccessHours(hours);
+    return this.getQrSettings();
+  }
+
+  /** Gera um código novo — o QR impresso anterior deixa de funcionar. */
+  async rotateQrToken(id: string) {
+    const table = await this.repo.findById(id);
+    if (!table) throw new NotFoundException(`Mesa ${id} não encontrada`);
+    const token = this.newQrToken();
+    await this.repo.saveQrToken(id, token);
+    return { tableId: id, label: table.label, token };
+  }
 
   async findAll() {
     const cached = await this.redis.getTables();

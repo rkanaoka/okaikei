@@ -4,6 +4,7 @@ import { comandasApi, syncApi } from '@/services/api';
 import { useSocketEvent, useJoinRoom } from '@/hooks/useSocket';
 import { WS_EVENTS } from '@/services/socket';
 import CashRegisterMenu from '@/components/CashRegisterMenu';
+import NewComandaModal from '@/components/NewComandaModal';
 
 const BRAND = { navy:'#0D1B2A', yellow:'#FFD60A', orange:'#FF6B2B', red:'#E63946', green:'#2DC653' };
 const fmtBRL = (v: any) => `R$ ${parseFloat(v||0).toFixed(2).replace('.',',')}`;
@@ -110,6 +111,7 @@ export default function Painel() {
   const [lastUpdate, setLast]   = useState<Date|null>(null);
   const [syncStatus, setSyncStatus] = useState<any>(null);
   const [merging, setMerging]   = useState<string | null>(null);
+  const [newComanda, setNewComanda] = useState(false);
 
   useJoinRoom('dashboard');
 
@@ -208,7 +210,7 @@ export default function Painel() {
           <div className="empty">
             <div style={{ fontSize:60 }}>🍱</div>
             <div style={{ fontSize:18, fontWeight:700, color:'#888' }}>Nenhuma comanda</div>
-            <Link to="/garcom" style={{ color:BRAND.orange, fontWeight:700 }}>Abrir primeira →</Link>
+            <button onClick={() => setNewComanda(true)} style={{ color:BRAND.orange, fontWeight:700, background:'none', border:'none', cursor:'pointer', fontSize:15, fontFamily:'inherit' }}>Abrir primeira →</button>
           </div>
         ) : filter === 'active' ? (
           <div className="table-groups">
@@ -238,7 +240,9 @@ export default function Painel() {
         )}
       </div>
 
-      <Link to="/garcom" className="fab">+</Link>
+      {/* Abrir mesa / nova comanda direto daqui (sem passar pela tela do Garçom) */}
+      <button className="fab" onClick={() => setNewComanda(true)} aria-label="Nova comanda" title="Nova comanda">+</button>
+      {newComanda && <NewComandaModal onClose={() => setNewComanda(false)} />}
 
       <style>{`
         .page { min-height:100vh; background:var(--bg); padding-bottom:80px; }
@@ -280,7 +284,7 @@ export default function Painel() {
         .empty { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:40vh; gap:16px; }
         .spinner { width:40px; height:40px; border-radius:50%; border:4px solid #ccc; border-top-color:var(--orange); animation:spin .7s linear infinite; }
         @keyframes spin { to { transform:rotate(360deg); } }
-        .fab { position:fixed; bottom:24px; right:24px; width:60px; height:60px; border-radius:50%; background:linear-gradient(135deg,var(--orange),var(--red)); color:#fff; font-size:32px; font-weight:900; display:flex; align-items:center; justify-content:center; text-decoration:none; box-shadow:0 6px 24px rgba(230,57,70,.4); transition:transform .15s; }
+        .fab { position:fixed; bottom:24px; right:24px; width:60px; height:60px; border-radius:50%; border:none; cursor:pointer; font-family:inherit; background:linear-gradient(135deg,var(--orange),var(--red)); color:#fff; font-size:32px; font-weight:900; display:flex; align-items:center; justify-content:center; text-decoration:none; box-shadow:0 6px 24px rgba(230,57,70,.4); transition:transform .15s; }
         .fab:hover { transform:scale(1.08); }
       `}</style>
     </div>

@@ -10,9 +10,18 @@ export const menuApi = {
   },
 };
 
+export const mesaApi = {
+  /** Troca o código do QR da mesa por um código de acesso temporário. 404 = QR desatualizado. */
+  createAccess(qrToken: string): Promise<{ code: string; label: string; expiresAt: string }> {
+    return http.post<{ code: string; label: string; expiresAt: string }>('/mesa/acesso', { qrToken }).then((r) => r.data);
+  },
+};
+
 export const pedidosApi = {
   create(d: {
     customerName: string;
+    // tableToken: código de acesso temporário (gerado na leitura do QR); tableId: QR antigo (?mesa=)
+    tableToken?: string;
     // tableId (mesa identificada via QR Code) tem prioridade sobre tableNumber
     // (entrada manual, legado — assume tipo "Mesa").
     tableId?: string;
@@ -23,8 +32,9 @@ export const pedidosApi = {
     // traduz; o resto do app usa "quantity" internamente.
     const payload = {
       customerName: d.customerName,
-      tableId: d.tableId,
-      tableNumber: d.tableId ? undefined : d.tableNumber,
+      tableToken: d.tableToken,
+      tableId: d.tableToken ? undefined : d.tableId,
+      tableNumber: d.tableToken || d.tableId ? undefined : d.tableNumber,
       items: d.items.map((i) => ({
         menuItemId: i.menuItemId,
         qty: i.quantity,

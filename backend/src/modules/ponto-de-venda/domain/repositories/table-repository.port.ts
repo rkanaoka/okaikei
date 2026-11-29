@@ -8,4 +8,10 @@ export interface TableRepositoryPort {
   update(id: string, data: Partial<{ type: string; number: number; label: string; capacity: number; status: string }>): Promise<any>;
   remove(id: string): Promise<any>;
   setStatus(id: string, status: string): Promise<any>;
+  /** Código opaco do QR Code da mesa (tabela table_qr_tokens). */
+  findQrToken(tableId: string): Promise<string | null>;
+  saveQrToken(tableId: string, token: string): Promise<void>;
+  /** Validade (horas) do código de acesso gerado a cada leitura do QR. null = padrão. */
+  getAccessHours(): Promise<number | null>;
+  setAccessHours(hours: number): Promise<void>;
 }

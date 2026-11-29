@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AxiosError } from 'axios';
-import { createPedido, getComanda, addPedidoItems, CreatePedidoBody, AddItemsBody } from '../local-api';
+import { createPedido, getComanda, addPedidoItems, createMesaAccess, CreatePedidoBody, AddItemsBody } from '../local-api';
 
 function isAxiosError(err: unknown): err is AxiosError {
   return (err as AxiosError).isAxiosError === true;
@@ -28,6 +28,7 @@ function handleBackendError(err: unknown, reply: FastifyReply, context: string):
 
 interface CreatePedidoRequestBody {
   customerName?: unknown;
+  tableToken?: unknown;
   tableId?: unknown;
   tableNumber?: unknown;
   items?: unknown;
@@ -46,15 +47,16 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/api/pedidos',
     async (req: FastifyRequest<{ Body: CreatePedidoRequestBody }>, reply: FastifyReply) => {
-      const { customerName, tableId, tableNumber, items } = req.body ?? {};
+      const { customerName, tableToken, tableId, tableNumber, items } = req.body ?? {};
 
       if (!customerName || typeof customerName !== 'string' || customerName.trim() === '') {
         return reply.status(422).send({ error: 'Validation error', message: '`customerName` é obrigatório.' });
       }
+      const hasTableToken  = typeof tableToken === 'string' && /^[A-Za-z0-9_-]{16,32}$/.test(tableToken);
       const hasTableId     = typeof tableId === 'string' && tableId.trim() !== '';
       const hasTableNumber = tableNumber !== undefined && tableNumber !== null && tableNumber !== '';
-      if (!hasTableId && !hasTableNumber) {
-        return reply.status(422).send({ error: 'Validation error', message: '`tableId` ou `tableNumber` é obrigatório.' });
+      if (!hasTableToken && !hasTableId && !hasTableNumber) {
+        return reply.status(422).send({ error: 'Validation error', message: 'Escaneie o QR Code da sua mesa para fazer o pedido.' });
       }
       if (!Array.isArray(items) || items.length === 0) {
         return reply.status(422).send({ error: 'Validation error', message: '`items` deve ser um array não vazio.' });
@@ -78,6 +80,26 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(201).send(result);
       } catch (err) {
         return handleBackendError(err, reply, 'POST /api/pedidos');
+      }
+    }
+  );
+
+  // POST /api/mesa/acesso — leitura do QR permanente da mesa: o restaurante gera um código
+  // de acesso aleatório e temporário (padrão 15h). Sem cache: cada leitura gera um código novo.
+  app.post(
+    '/api/mesa/acesso',
+    async (req: FastifyRequest<{ Body: { qrToken?: unknown } }>, reply: FastifyReply) => {
+      const qrToken = req.body?.qrToken;
+      if (typeof qrToken !== 'string' || !/^[A-Za-z0-9_-]{8,32}$/.test(qrToken)) {
+        return reply.status(404).send({ error: 'Not found', message: 'QR Code inválido ou desatualizado. Peça ajuda ao atendente.' });
+      }
+      try {
+        return reply.status(201).header('Cache-Control', 'no-store').send(await createMesaAccess(qrToken));
+      } catch (err) {
+        if (isAxiosError(err) && err.response?.status === 404) {
+          return reply.status(404).send({ error: 'Not found', message: 'QR Code inválido ou desatualizado. Peça ajuda ao atendente.' });
+        }
+        return handleBackendError(err, reply, 'POST /api/mesa/acesso');
       }
     }
   );

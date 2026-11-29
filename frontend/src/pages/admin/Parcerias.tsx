@@ -346,7 +346,7 @@ export default function Parcerias() {
                         ) : (
                           <CurrencyInput value={c.amount != null ? String(c.amount) : ''}
                             onChange={v => updateCoupon(idx, { amount: v ? parseFloat(v) : null })}
-                            placeholder="10.00" style={inputStyle} />
+                            placeholder="10,00" style={inputStyle} />
                         )}
                       </div>
                     </div>
