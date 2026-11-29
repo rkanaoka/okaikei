@@ -24,6 +24,7 @@ montado pelo shell `Admin.tsx` via roteamento interno (sidebar).
 | `MotivosDesconto.tsx`    | Motivos de desconto                               |
 | `ModelosImpressao.tsx`   | Modelos de impressão de comandas                  |
 | `ConfigLoja.tsx`         | Dados da loja (nome, CNPJ, rodapé)                |
+| `qrMesasExport.ts`       | Mesas e Comandas: gera o .zip com os QR Codes em cartões A7 (PNG 300 DPI) |
 | `Impressoras.tsx`        | IP/porta das impressoras térmicas (caixa, cozinha, bar) + imprimir teste |
 | `FiscalConfig.tsx`       | Fiscal: ativar módulo, ambiente, emitente, pagamentos |
 | `FiscalModelos.tsx`      | Fiscal: modelos de dados fiscais por grupo de produtos (impostos, CFOPs, CEST, NCM) |

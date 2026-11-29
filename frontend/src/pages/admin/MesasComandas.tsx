@@ -2,8 +2,11 @@ import { useState, useEffect, useCallback } from 'react';
 import QRCode from 'qrcode';
 import { tablesApi } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, TableHead } from './shared';
+import { buildTableCardsZip } from './qrMesasExport';
 
 const CARDAPIO_URL = 'https://cardapio.bodogami.tech';
+/** Endereço gravado no QR de uma mesa. */
+const qrUrl = (token: string) => `${CARDAPIO_URL}/m/${token}`;
 
 type TableType = 'MESA' | 'BALCAO' | 'MESA_EXTERNA';
 
@@ -43,6 +46,8 @@ export default function MesasComandas() {
   const [defaultHours, setDefaultHours] = useState(15);
   const [hoursMsg, setHoursMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [savingHours, setSavingHours] = useState(false);
+  const [exportStep, setExportStep] = useState('');
+  const [exportMsg, setExportMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,7 +104,7 @@ export default function MesasComandas() {
   // O QR leva só um código aleatório (…/m/<token>): não revela a mesa nem o ID, e o
   // cliente não consegue trocar a mesa editando o link.
   async function renderQr(token: string) {
-    setQrDataUrl(await QRCode.toDataURL(`${CARDAPIO_URL}/m/${token}`, { width: 512, margin: 2 }));
+    setQrDataUrl(await QRCode.toDataURL(qrUrl(token), { width: 512, margin: 2 }));
   }
 
   async function openQrCode(t: any) {
@@ -127,6 +132,36 @@ export default function MesasComandas() {
   }
 
   const grouped = TYPE_ORDER.map((type) => ({ type, items: tables.filter((t) => t.type === type) }));
+
+  // Exporta um cartão A7 (PNG) por mesa, todos num .zip. Usa o código atual de cada mesa (nunca troca
+  // um QR existente); mesas que ainda não tinham código recebem um na primeira vez.
+  async function exportAllQrCodes() {
+    const list = grouped.flatMap((g) => g.items);
+    if (!list.length) return;
+    setExportMsg(null);
+    try {
+      const cards: Array<{ label: string; url: string }> = [];
+      for (const [i, t] of list.entries()) {
+        setExportStep(`Buscando códigos ${i + 1}/${list.length}…`);
+        try { cards.push({ label: t.label, url: qrUrl((await tablesApi.qr(t.id)).token) }); }
+        catch (e: any) { throw new Error(`${t.label}: ${e.message}`); }
+      }
+      const zip = await buildTableCardsZip(cards, (done) => setExportStep(`Gerando imagens ${done}/${cards.length}…`));
+      const href = URL.createObjectURL(zip);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = `qrcodes-mesas-A7-${new Date().toLocaleDateString('sv-SE')}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 10_000);
+      setExportMsg({ ok: true, text: `${cards.length} QR Code(s) exportado(s). Imprima em tamanho real (100%) para caber no display A7.` });
+    } catch (e: any) {
+      setExportMsg({ ok: false, text: `Não foi possível exportar — ${e.message}` });
+    } finally {
+      setExportStep('');
+    }
+  }
 
   return (
     <div>
@@ -242,6 +277,17 @@ export default function MesasComandas() {
         </div>
         {hoursMsg && (
           <p style={{ margin:'10px 0 0', fontSize:12, fontWeight:600, color: hoursMsg.ok ? BRAND.green : BRAND.red }}>{hoursMsg.text}</p>
+        )}
+        <div style={{ display:'flex', gap:14, alignItems:'center', flexWrap:'wrap', marginTop:16, paddingTop:16, borderTop:'1px solid #f0f0f0' }}>
+          <Btn variant="secondary" onClick={exportAllQrCodes} disabled={loading || !!exportStep || tables.length === 0}>
+            {exportStep || '⬇ Exportar todos os QR Codes (ZIP)'}
+          </Btn>
+          <span style={{ fontSize:12, color:'#777' }}>
+            Um PNG por mesa, com o nome da mesa, no tamanho A7 (74 × 105 mm, 300 DPI) para display.
+          </span>
+        </div>
+        {exportMsg && (
+          <p style={{ margin:'10px 0 0', fontSize:12, fontWeight:600, color: exportMsg.ok ? BRAND.green : BRAND.red }}>{exportMsg.text}</p>
         )}
       </Card>
 
