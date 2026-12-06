@@ -11,6 +11,34 @@ export interface NfceBuildResult {
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const money = (n: number) => round2(n);
+const brl = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/**
+ * Taxa de serviço da comanda — mesma regra do PDV (OrdersService.enrichComanda): percentual sobre os
+ * itens com "cobra taxa de serviço" ou valor fixo.
+ */
+export function serviceFeeOf(comanda: any): number {
+  const sv = Number(comanda?.surchargeValue ?? 0);
+  if (!(sv > 0) || !comanda?.surchargeType) return 0;
+  if (comanda.surchargeType !== 'percent') return round2(sv);
+  const base = (comanda.items ?? []).reduce(
+    (s: number, i: any) => (i.menuItem?.chargeServiceFee !== false ? s + Number(i.unitPrice) * Number(i.quantity) : s), 0);
+  return round2(base * sv / 100);
+}
+
+/** Rateia `amount` proporcionalmente aos pesos; a última linha com peso absorve o centavo. */
+function spread(amount: number, weights: number[]): number[] {
+  const total = weights.reduce((a, w) => a + w, 0);
+  if (amount <= 0 || total <= 0) return weights.map(() => 0);
+  const last = weights.reduce((acc, w, i) => (w > 0 ? i : acc), -1);
+  let remaining = amount;
+  return weights.map((w, i) => {
+    if (w <= 0) return 0;
+    const share = i === last ? remaining : round2((amount * w) / total);
+    remaining = round2(remaining - share);
+    return share;
+  });
+}
 
 /** Linha do menu_items → dados fiscais neutros. */
 export function menuItemToFiscalData(mi: any): FiscalItemData {
@@ -60,23 +88,23 @@ export class NfceMapper {
     const paid = round2(payments.reduce((s, p) => s + Number(p.amount), 0));
     if (paid <= 0) issues.push({ field: 'payments', message: 'Comanda sem valor pago — NFC-e exige total maior que zero', severity: 'error' });
 
-    // Descontos (manual/voucher/parceria) e taxa de serviço já estão refletidos no total pago.
-    // A diferença (pago − subtotal) é rateada proporcionalmente entre os itens: negativa vira
-    // valor_desconto, positiva vira valor_outras_despesas. O último item absorve o centavo de arredondamento.
-    const adjust = round2(paid - subtotal);
-    let remaining = adjust;
-    const shares = lines.map((l, idx) => {
-      const share = idx === lines.length - 1 ? remaining : round2(subtotal > 0 ? (adjust * l.gross) / subtotal : 0);
-      remaining = round2(remaining - share);
-      return share;
-    });
+    // O total pago é a referência. Taxa de serviço e descontos vão SEPARADOS (como no cupom de
+    // referência: "Descontos -54,00 / Acréscimos +14,10"), em vez de se compensarem num valor só:
+    //   acréscimos (valor_outras_despesas) = taxa de serviço (+ eventual pago a mais)
+    //   descontos  (valor_desconto)        = subtotal + acréscimos − pago (manual/voucher/parceria)
+    // A taxa é rateada entre os itens que cobram serviço; o desconto, entre todos. Centavo no último.
+    const serviceFee = Math.min(serviceFeeOf(comanda), Math.max(0, paid));
+    const descontoTotal = round2(Math.max(0, subtotal + serviceFee - paid));
+    const outrasTotal = round2(paid - subtotal + descontoTotal);
+    const feeWeights = lines.map((l) => (l.ci.menuItem?.chargeServiceFee !== false ? l.gross : 0));
+    const outrasShares = spread(outrasTotal, feeWeights.some((w) => w > 0) ? feeWeights : lines.map((l) => l.gross));
+    const descontoShares = spread(descontoTotal, lines.map((l) => l.gross));
 
     const builtItems = lines.map((l, idx) => {
       const mi = l.ci.menuItem ?? {};
       const data = menuItemToFiscalData(mi);
-      const share = shares[idx];
-      const desconto = share < 0 ? round2(-share) : 0;
-      const outras = share > 0 ? share : 0;
+      const desconto = descontoShares[idx];
+      const outras = outrasShares[idx];
       const net = round2(l.gross - desconto + outras);
 
       for (const iss of findIssues(data, { regime: settings.regime, exigirIbsCbs: settings.exigirIbsCbs })) {
@@ -202,7 +230,11 @@ export class NfceMapper {
       modalidade_frete: '9',              // sem frete
       local_destino: '1',                 // operação interna
       indicador_inscricao_estadual_destinatario: '9', // não contribuinte
-      informacoes_adicionais_contribuinte: comanda.number ? `Comanda ${comanda.number}` : undefined,
+      // Rodapé do cupom: taxa de serviço discriminada (padrão do cupom de referência) + nº da comanda
+      informacoes_adicionais_contribuinte: [
+        serviceFee > 0 ? `Taxa de serviço: R$ ${brl(serviceFee)}` : '',
+        comanda.number ? `Comanda ${comanda.number}` : '',
+      ].filter(Boolean).join(';') || undefined,
       items: builtItems,
       formas_pagamento: formas,
     });

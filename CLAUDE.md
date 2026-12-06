@@ -18,6 +18,10 @@ okaikei/
   scripts/          # Scripts utilitários (backup.sh, init-db.sql)
   docs/             # Documentação e arquivos legados
   notion-faturamento/ # App auxiliar: importador PDF → Notion
+  cardapio-app/     # Cardápio digital (VPS)
+  estoque-app/      # Estoque mobile (VPS)
+  pdvmobile-app/    # Fechamento de comandas por celular/tablet (VPS)
+  vps-api/          # Gateway do cardápio na VPS
   docker-compose.yml  # Orquestração de todos os serviços
   Makefile            # Comandos de desenvolvimento
   .env.development    # Variáveis de ambiente locais

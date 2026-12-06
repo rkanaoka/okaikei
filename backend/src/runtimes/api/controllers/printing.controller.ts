@@ -92,4 +92,41 @@ export class PrintingController {
 
     return { ok: true };
   }
+
+  // ── Reenvio de um item (Caixa › comanda › botão 🔁 do item) ──────────────
+  // POST /api/print/reprint-item  { comandaId, itemId } — ticket sai marcado como REENVIO
+  @Post('reprint-item')
+  async reprintItem(@Body() body: { comandaId?: string; itemId?: string }) {
+    const item = body?.itemId
+      ? await this.prisma.comandaItem.findUnique({ where: { id: body.itemId }, include: { menuItem: true } })
+      : null;
+    if (!item || item.comandaId !== body.comandaId) return { ok: false, error: 'Item não encontrado nesta comanda' };
+    if (String(item.status) === 'CANCELLED') return { ok: false, error: 'Item cancelado não pode ser reenviado' };
+
+    const comanda = await this.prisma.comanda.findUnique({
+      where:   { id: item.comandaId },
+      include: { table: true, user: { select: { name: true } } },
+    });
+    if (!comanda) return { ok: false, error: 'Comanda não encontrada' };
+
+    const results = await this.printing.reprintOrderItems(comanda, [item]);
+    const AREA: Record<string, string> = { kitchen: 'Cozinha', bar: 'Bar', cashier: 'Caixa' };
+    const name = (c: string) => AREA[c] ?? c;
+    const printed = results.filter((r) => r.status === 'printed').map((r) => name(r.category));
+    const queued  = results.filter((r) => r.status === 'queued').map((r) => name(r.category));
+    const skipped = results.filter((r) => r.status === 'skipped');
+    if (!printed.length && !queued.length) {
+      return {
+        ok: false,
+        error: skipped.length
+          ? `Não impresso: ${skipped.map((r) => `${name(r.category)} (${r.reason})`).join(', ')}`
+          : 'Item sem área de impressão configurada',
+      };
+    }
+    const msg = [
+      printed.length ? `Reenviado para ${printed.join(' e ')}` : '',
+      queued.length ? `${queued.join(' e ')} sem resposta — vai tentar de novo automaticamente` : '',
+    ].filter(Boolean).join('. ');
+    return { ok: true, message: msg, results };
+  }
 }

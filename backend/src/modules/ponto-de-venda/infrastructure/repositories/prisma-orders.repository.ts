@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
 import { OrdersRepositoryPort } from '@/modules/ponto-de-venda/domain/repositories/orders-repository.port';
 import { ComandaStatus } from '@prisma/client';
@@ -155,6 +155,14 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
   }) {
     return this.prisma.$transaction(async (tx) => {
       const txAny = tx as any;
+      // Trava contra fechamento simultâneo (Caixa e PDV mobile na mesma comanda): só um dos dois
+      // consegue mudar OPEN/PREPARING → CLOSED; o outro aborta sem criar pagamentos.
+      const claimed = await tx.comanda.updateMany({
+        where: { id: comandaId, status: { in: ['OPEN', 'PREPARING'] as ComandaStatus[] } },
+        data:  { status: 'CLOSED' as ComandaStatus },
+      });
+      if (claimed.count === 0) throw new ConflictException('Esta comanda já foi fechada ou cancelada em outro terminal');
+
       if (data.voucherId) {
         const voucher = await txAny.voucher.findUnique({ where: { id: data.voucherId } });
         if (!voucher) throw new Error('Voucher não encontrado');

@@ -43,8 +43,12 @@ export default function CartDrawer({ onOrder, onAddToExisting }: Props) {
     setError('');
     try {
       await onAddToExisting();
-    } catch {
-      setError('Não foi possível enviar os itens. Tente novamente.');
+    } catch (err: any) {
+      // Mostra o motivo vindo do servidor (comanda fechada, restaurante fora do ar…) quando houver
+      const msg: string | undefined = err?.response?.data?.message;
+      setError(msg && /[À-ú]|\s/.test(msg) && !/^Could not|^Resource not/.test(msg)
+        ? msg
+        : 'Não foi possível enviar os itens. Tente novamente.');
     } finally {
       setSending(false);
     }

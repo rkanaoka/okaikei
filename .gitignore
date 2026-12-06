@@ -2,6 +2,7 @@
 .next/
 backend/dist/
 frontend/dist/
+pdvmobile-app/dist/
 
 # ── Dependências ───────────────────────────────────────
 node_modules/

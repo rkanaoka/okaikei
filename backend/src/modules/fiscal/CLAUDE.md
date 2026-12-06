@@ -64,8 +64,13 @@ ICMS efetivo (CST 60 / CSOSN 500): o modelo envia `icms_reducao_base_calculo_efe
 o mapper deriva `icms_base_calculo_efetiva` = valor × (1 − redução) e `icms_valor_efetivo` = base × alíquota.
 
 ## Rateio de descontos / taxa de serviço
-O total da nota = soma dos pagamentos. A diferença para o subtotal dos itens é rateada proporcionalmente:
-negativa → `valor_desconto`, positiva (taxa de serviço) → `valor_outras_despesas`. **Confirmar o tratamento da taxa de serviço com o contador.**
+O total da nota = soma dos pagamentos. Taxa de serviço e descontos vão SEPARADOS (padrão do cupom de referência
+"Descontos -54,00 / Acréscimos +14,10"):
+- acréscimos (`valor_outras_despesas`) = taxa de serviço da comanda (`serviceFeeOf`, mesma regra do PDV: % sobre itens
+  com `chargeServiceFee` ou valor fixo), rateada só entre os itens que cobram serviço;
+- descontos (`valor_desconto`) = subtotal + taxa − pago (manual/voucher/parceria), rateado entre todos os itens.
+- `informacoes_adicionais_contribuinte` = `Taxa de serviço: R$ x,xx;Comanda N` — sai no rodapé do DANFE (Focus e o
+  impresso pelo PDV). **Confirmar o tratamento da taxa de serviço com o contador.**
 
 ## Dados (Prisma)
 - `MenuItem.fiscal*` — NCM, CEST, CFOP, unidade, origem, CST/CSOSN ICMS, CST PIS/COFINS, benefício, IBS/CBS CST+cClassTrib.

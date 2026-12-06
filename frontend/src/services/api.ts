@@ -281,6 +281,12 @@ export const printersApi = {
     http.post(`/print/test/${category}`, d ?? {}, { timeout: 20_000 }) as unknown as Promise<{ ok: boolean; message?: string; error?: string }>,
 };
 
+export const printApi = {
+  /** Reenvia um item já lançado para a cozinha/bar (ticket marcado como REENVIO). */
+  reprintItem: (comandaId: string, itemId: string) =>
+    http.post('/print/reprint-item', { comandaId, itemId }, { timeout: 20_000 }) as unknown as Promise<{ ok: boolean; message?: string; error?: string }>,
+};
+
 export const printTemplatesApi = {
   list:   () => http.get('/print-templates'),
   get:    (type: string) => http.get(`/print-templates/${type}`),

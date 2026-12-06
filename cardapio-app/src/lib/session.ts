@@ -19,6 +19,12 @@ export function clearSession(): void {
   localStorage.removeItem(KEY);
 }
 
+/** Comanda ainda aceita itens (mesma regra do backend: OPEN ou PREPARING). */
+export function isComandaOpen(status?: string | null): boolean {
+  const s = (status ?? '').toUpperCase();
+  return s === 'OPEN' || s === 'PREPARING';
+}
+
 /** "5" → "Mesa 5"; rótulos vindos do QR Code ("Mesa 5", "Balcão 2") ficam como estão. */
 export function tableDisplay(tableNumber?: string | null): string {
   const t = (tableNumber ?? '').trim();

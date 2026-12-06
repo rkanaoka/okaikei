@@ -14,6 +14,7 @@ import { ControleEstoqueModule } from '@/modules/controle-estoque/controle-estoq
 import { CardapioDigitalModule } from '@/modules/cardapio-digital/cardapio-digital.module';
 import { AuthModule }            from '@/modules/auth/auth.module';
 import { FiscalModule }          from '@/modules/fiscal/fiscal.module';
+import { PdvMobileModule }       from '@/modules/pdv-mobile/pdv-mobile.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { FiscalModule }          from '@/modules/fiscal/fiscal.module';
     ControleEstoqueModule,
     CardapioDigitalModule,
     FiscalModule, // opcional: NFC-e via Focus NFe; só atua com fiscal_enabled ligado
+    PdvMobileModule, // API do pdvmobile-app (fechamento por celular/tablet)
   ],
 })
 export class AppModule {}

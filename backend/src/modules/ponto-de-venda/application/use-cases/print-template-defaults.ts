@@ -18,10 +18,19 @@ export const DEFAULT_ENABLED: Record<TemplateType, boolean> = {
   fiscal:  false, // não há emissão fiscal real integrada — desligado por padrão
 };
 
+/**
+ * Linhas em branco antes do corte. A lâmina fica alguns milímetros acima da cabeça de impressão:
+ * com poucas linhas o corte pega o fim do ticket. Antes eram 2 fixas.
+ */
+export const DEFAULT_FEED_LINES = 5;
+export const MAX_FEED_LINES = 20;
+
+/** cutMode: 'partial' | 'full' | 'none' (sem corte — destacar manualmente). */
 export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
   kitchen: {
     footerText:      '',
     cutMode:         'partial',
+    feedLines:       DEFAULT_FEED_LINES,
     showComanda:     true,
     showCliente:     true,
     showObservacoes: true,
@@ -30,6 +39,7 @@ export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
   bar: {
     footerText:      '',
     cutMode:         'partial',
+    feedLines:       DEFAULT_FEED_LINES,
     showComanda:     true,
     showCliente:     true,
     showObservacoes: true,
@@ -45,6 +55,7 @@ export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
     showAssinatura:  false,
     footerText:      'Obrigado pela visita! @bodogami',
     cutMode:         'full',
+    feedLines:       DEFAULT_FEED_LINES,
   },
   fiscal: {
     razaoSocial: 'Bodogami Ltda',
@@ -52,6 +63,7 @@ export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
     endereco:    '',
     footerText:  'Documento sem valor fiscal — emissão simplificada',
     cutMode:     'full',
+    feedLines:   DEFAULT_FEED_LINES,
   },
 };
 

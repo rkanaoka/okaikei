@@ -39,15 +39,37 @@ function TemplateFields({ type, config, onChange }: { type:PrintTabId; config:an
       {label}
     </label>
   );
+  const feedLines = Number.isFinite(Number(config.feedLines)) ? Number(config.feedLines) : 5;
   const cutField = (
-    <div style={{ marginBottom:14 }}>
-      <label style={{ display:'block', fontSize:12, fontWeight:700, color:'#666', marginBottom:5 }}>Corte do papel</label>
-      <select value={config.cutMode} onChange={e => onChange('cutMode', e.target.value)}
-        style={{ width:'100%', border:'1.5px solid #dde', borderRadius:8, padding:'10px 12px',
-          fontSize:14, outline:'none', fontFamily:'inherit' }}>
-        <option value="partial">Corte parcial</option>
-        <option value="full">Corte total</option>
-      </select>
+    <div style={{ display:'flex', gap:12, marginBottom:14, flexWrap:'wrap' }}>
+      <div style={{ flex:'1 1 180px' }}>
+        <label style={{ display:'block', fontSize:12, fontWeight:700, color:'#666', marginBottom:5 }}>Corte automático do papel</label>
+        <select value={config.cutMode ?? 'partial'} onChange={e => onChange('cutMode', e.target.value)}
+          style={{ width:'100%', border:'1.5px solid #dde', borderRadius:8, padding:'10px 12px',
+            fontSize:14, outline:'none', fontFamily:'inherit', background:'#fff' }}>
+          <option value="partial">Ativado — corte parcial</option>
+          <option value="full">Ativado — corte total</option>
+          <option value="none">Desativado (destacar manualmente)</option>
+        </select>
+      </div>
+      <div style={{ flex:'1 1 180px' }}>
+        <label style={{ display:'block', fontSize:12, fontWeight:700, color:'#666', marginBottom:5 }}>
+          Linhas em branco no final <span style={{ fontWeight:400, color:'#999' }}>(0–20)</span>
+        </label>
+        <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+          <button type="button" onClick={() => onChange('feedLines', Math.max(0, feedLines - 1))}
+            style={{ width:38, height:40, border:'1.5px solid #dde', borderRadius:8, background:'#fff', fontSize:18, cursor:'pointer' }}>−</button>
+          <input type="number" min={0} max={20} value={feedLines}
+            onChange={e => onChange('feedLines', Math.min(20, Math.max(0, Math.round(Number(e.target.value) || 0))))}
+            style={{ width:64, textAlign:'center', border:'1.5px solid #dde', borderRadius:8, padding:'10px 6px',
+              fontSize:14, outline:'none', fontFamily:'inherit' }} />
+          <button type="button" onClick={() => onChange('feedLines', Math.min(20, feedLines + 1))}
+            style={{ width:38, height:40, border:'1.5px solid #dde', borderRadius:8, background:'#fff', fontSize:18, cursor:'pointer' }}>+</button>
+        </div>
+      </div>
+      <p style={{ flexBasis:'100%', margin:0, fontSize:12, color:'#999' }}>
+        Se o corte estiver pegando o fim do ticket, aumente as linhas em branco (cada linha ≈ 4 mm).
+      </p>
     </div>
   );
 
@@ -106,8 +128,8 @@ function TicketPreview({ type, config }: { type:PrintTabId; config:any }) {
     number: 42, table: 'Mesa 5', customer: 'Cliente Teste', garcom: 'Garçom Teste',
     now: new Date().toLocaleString('pt-BR', { timeZone:'America/Sao_Paulo' }),
     items: [
-      { qty:2, name:'Ramen Shoyu',   notes:'sem cebola', price:20 },
-      { qty:1, name:'Cerveja Asahi', notes:'',            price:16 },
+      { qty:2, name:'Ramen Shoyu',   options:['Caldo de porco', 'Ovo extra'], notes:'sem cebola', price:20 },
+      { qty:1, name:'Cerveja Asahi', options:[] as string[],                notes:'',           price:16 },
     ],
   };
   const subtotal  = sample.items.reduce((s,i) => s + i.qty*i.price, 0);
@@ -144,7 +166,8 @@ function TicketPreview({ type, config }: { type:PrintTabId; config:any }) {
           {sample.items.map((it,i) => (
             <div key={i}>
               <div style={{ ...mono, fontWeight:700 }}>{it.qty}x  {it.name}</div>
-              {config.showObservacoes && it.notes && <div style={{ ...mono, paddingLeft:16 }}>&gt;&gt; {it.notes}</div>}
+              {it.options.map((o) => <div key={o} style={{ ...mono, paddingLeft:16, fontWeight:700 }}>&gt;&gt; {o}</div>)}
+              {config.showObservacoes && it.notes && <div style={{ ...mono, paddingLeft:16 }}>OBS: {it.notes}</div>}
             </div>
           ))}
           <div style={mono}>{'='.repeat(30)}</div>
@@ -200,6 +223,12 @@ function TicketPreview({ type, config }: { type:PrintTabId; config:any }) {
           ))}
         </div>
         <div style={{ ...mono, fontSize:10, marginTop:2 }}>{String(sample.number).padStart(10,'0')}</div>
+      </div>
+
+      {/* Final do papel: linhas em branco (altura de uma linha do ticket cada) + corte */}
+      <div style={{ height: (Number.isFinite(Number(config.feedLines)) ? Number(config.feedLines) : 5) * 19 }} />
+      <div style={{ ...mono, fontSize:10, color:'#9a8f4a', textAlign:'center', borderTop:'1.5px dashed #9a8f4a', paddingTop:2 }}>
+        {config.cutMode === 'none' ? 'sem corte — destacar aqui' : `✂ corte ${config.cutMode === 'full' ? 'total' : 'parcial'}`}
       </div>
     </div>
   );

@@ -199,6 +199,8 @@ function AdminShell() {
   const { user, logout } = useAuth();
   const nav = NAV.filter(item => user!.role === 'ADMIN' || user!.permissions.includes(item.permission));
   const [section, setSection]     = useState<SectionId>(() => firstSection(nav));
+  // Usuário só com permissões de outros apps (ex.: PDV Mobile) não tem seção aqui
+  const noAccess = nav.length === 0;
   const [openGroups, setOpenGroups] = useState<Record<string,boolean>>({
     'Cardápio': false, 'Financeiro': false, 'Relacionamentos': false,
     'Relatórios': false, 'Estoque': false, 'Fiscal': false, 'Configurações': false,
@@ -318,7 +320,9 @@ function AdminShell() {
 
       {/* ── Main ── */}
       <main style={{ flex:1, padding:'32px 36px', overflowY:'auto', minWidth:0 }}>
-        {renderSection(section)}
+        {noAccess
+          ? <EmptyPlaceholder icon="🔒" title="Sem acesso ao painel" subtitle="Seu usuário não tem nenhuma área do Admin liberada." />
+          : renderSection(section)}
       </main>
 
     </div>

@@ -30,6 +30,22 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
 - Impressões **interativas** (teste, amostra, resumo, DANFE) não entram na fila: o erro volta para a tela.
 - Impressora não cadastrada/desativada não é falha de envio — só loga, não enfileira nem notifica.
 
+## Final dos tickets (`ticketEnding`)
+- Todo ticket termina com `feedLines` linhas em branco (padrão 5, 0–20) + corte por `cutMode`
+  (`partial` | `full` | `none` = sem corte), configurados por modelo em Admin › Modelos de Impressão.
+- Conferência e junção de mesas usam o final do modelo "Fechamento de Conta"; o DANFE-NFC-e (módulo fiscal)
+  usa o do modelo "Cupom Fiscal" via `PrintingService.ticketEndingFor('fiscal')`.
+
+## Opções no ticket da cozinha/bar (`order-item-notes.ts`)
+- As opções chegam como texto em `ComandaItem.notes` (`Grupo: Op1, Op2; Grupo2: Op3`, + ` | obs` no Caixa).
+- `parseItemNotes` separa: trecho cujo prefixo é o nome de um grupo cadastrado → opções (uma linha `>> Opção`, negrito,
+  sem a pergunta); o resto → `OBS: …` (só com "Mostrar observações"). Catálogo de grupos em cache de 60s.
+
+## Reenvio de item (`POST /api/print/reprint-item`)
+- Botão 🔁 por item na comanda do Caixa (com confirmação). `PrintingService.reprintOrderItems` usa o mesmo roteamento
+  por categoria do pedido; o ticket sai com faixa **REENVIO** (letra dupla, fundo invertido) no topo e no rodapé e
+  o horário do pedido original. Não altera status nem valores. Devolve onde imprimiu / ficou na fila de contingência.
+
 ## Dependências externas
 - SyncModule (`@/modules/sync/`) — enfileiramento de eventos de sync
 - GatewayModule (global) — WEBSOCKET_PUBLISHER_PORT
@@ -39,3 +55,10 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
 
 ## Quem depende do PDV
 - `modules/fiscal` (opcional) escuta `comanda.closed` e usa `PrintingService.printBuffer`. O PDV **não** importa o fiscal.
+
+## Fechamento de comanda (compartilhado com o PDV mobile)
+- A totalização fica em `OrdersService.computeClosure`, usada por `closeComanda` e `previewClose` — não duplicar.
+- `closeComandaWithPayments` muda OPEN/PREPARING → CLOSED de forma atômica: fechamento simultâneo (Caixa e
+  PDV mobile) é recusado com 409, sem pagamentos duplicados. Comanda cancelada não pode ser fechada.
+- `mergeInto(destino, origens)` junta comandas escolhidas (de qualquer mesa); `mergeTableComandas` junta as da mesa.
+

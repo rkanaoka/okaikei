@@ -9,6 +9,15 @@ import { ComandaStatus } from '@prisma/client';
 import { PaymentMethodsService } from './payment-methods.service';
 import { uuidv7 } from 'uuidv7';
 
+export interface ClosureAdjustments {
+  surchargeType?:  string;
+  surchargeValue?: number;
+  discountType?:   string;
+  discountValue?:  number;
+  voucherId?:      string;
+  partnershipId?:  string;
+}
+
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
@@ -237,6 +246,66 @@ export class OrdersService {
     return enriched;
   }
 
+  /**
+   * Prévia do fechamento (mesmas regras do fechamento, sem gravar nada). Fonte única dos totais para
+   * clientes que não devem repetir o cálculo (ex.: PDV mobile).
+   */
+  async previewClose(comandaId: string, dto: ClosureAdjustments) {
+    const comanda = await this.repo.findById(comandaId);
+    if (!comanda) throw new NotFoundException('Comanda não encontrada');
+    if (comanda.status === 'CLOSED' || comanda.status === 'CANCELLED') throw new BadRequestException('Comanda encerrada');
+    const c = await this.computeClosure(comanda, dto);
+    return {
+      subtotal: c.subtotal, serviceFee: c.surchargeAmount, discount: c.discountAmount,
+      voucherCode: c.voucher?.code ?? null, voucherDiscount: c.voucherDiscount,
+      partnershipCode: c.partnership?.code ?? null, partnershipDiscount: c.partnershipDiscount,
+      total: c.total,
+    };
+  }
+
+  /** Junta comandas escolhidas (de qualquer mesa) dentro de `targetId`. As de origem ficam canceladas. */
+  async mergeInto(targetId: string, sourceIds: string[]) {
+    const ids = [...new Set(sourceIds ?? [])].filter((i) => i !== targetId);
+    if (!ids.length) throw new BadRequestException('Selecione ao menos uma comanda para juntar');
+
+    const target = await this.repo.findById(targetId);
+    if (!target) throw new NotFoundException('Comanda de destino não encontrada');
+    const sources: any[] = [];
+    for (const id of ids) {
+      const c = await this.repo.findById(id);
+      if (!c) throw new NotFoundException('Comanda de origem não encontrada');
+      sources.push(c);
+    }
+    for (const c of [target, ...sources] as any[]) {
+      if (c.status === 'CLOSED' || c.status === 'CANCELLED') throw new BadRequestException(`Comanda #${c.number} já encerrada`);
+    }
+
+    const snapshot = [target, ...sources].map((c: any) => ({
+      number: c.number, customerName: c.customerName,
+      items:  c.items.map((i: any) => ({ name: i.menuItem.name, quantity: i.quantity, unitPrice: i.unitPrice, notes: i.notes })),
+      subtotal: c.items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0),
+    }));
+
+    const merged = await this.repo.mergeComandas(targetId, ids, `Itens transferidos para comanda #${target.number} (junção)`);
+
+    const freed = new Set<string>(sources.map((c) => c.tableId).filter((t) => t && t !== target.tableId));
+    for (const tableId of freed) {
+      if ((await this.repo.countActiveByTable(tableId)) === 0) await this.repo.setTableStatus(tableId, 'FREE');
+    }
+    if (freed.size) await this.redis.invalidateTables();
+
+    this.printing.printMergeReceipt((target as any).table, snapshot, this.enrichComanda(merged)).catch((err) =>
+      this.logger.warn(`Merge receipt print failed: ${err.message}`),
+    );
+
+    const enriched = this.enrichComanda(merged);
+    this.natsPublisher.publishComandaUpdated(enriched);
+    this.wsPublisher.emitComandaUpdated(enriched);
+    for (const c of sources) this.wsPublisher.emitComandaUpdated({ ...c, status: 'CANCELLED' });
+    await this.sync.enqueue('comanda.merged', 'Comanda', targetId, { mergedIds: ids });
+    return enriched;
+  }
+
   async closeComanda(comandaId: string, dto: {
     surchargeType?:  string;
     surchargeValue?: number;
@@ -252,6 +321,7 @@ export class OrdersService {
     const comanda = await this.repo.findById(comandaId);
     if (!comanda) throw new NotFoundException('Comanda não encontrada');
     if (comanda.status === 'CLOSED') throw new BadRequestException('Comanda já fechada');
+    if (comanda.status === 'CANCELLED') throw new BadRequestException('Comanda cancelada');
 
     if (dto.closedByGarcomId) {
       const garcom = await this.repo.findGarcomById(dto.closedByGarcomId);
@@ -263,41 +333,8 @@ export class OrdersService {
       if (!discountReason) throw new BadRequestException('Motivo de desconto não encontrado');
     }
 
-    const subtotal       = comanda.items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0);
-    const serviceFeeBase = this.serviceFeeBase(comanda.items);
-
-    let voucherDiscount = 0;
-    let voucher: any    = null;
-    if (dto.voucherId) {
-      voucher = await this.repo.findVoucherById(dto.voucherId);
-      if (!voucher) throw new BadRequestException('Voucher não encontrado');
-      const isRecurringVoucher = voucher.status === 'RECURRING';
-      if (!isRecurringVoucher && voucher.status !== 'PAID') {
-        throw new BadRequestException('Voucher não está disponível para uso');
-      }
-      if (isRecurringVoucher && voucher.dueDate && new Date(voucher.dueDate) < new Date()) {
-        throw new BadRequestException('Voucher recorrente vencido');
-      }
-      voucherDiscount = this.computeVoucherDiscount(voucher, comanda.items, subtotal);
-    }
-
-    let partnershipDiscount = 0;
-    let partnership: any     = null;
-    if (dto.partnershipId) {
-      partnership = await this.repo.findPartnershipById(dto.partnershipId);
-      if (!partnership) throw new BadRequestException('Parceria não encontrada');
-      this.assertPartnershipUsable(partnership);
-      partnershipDiscount = this.computePartnershipDiscount(partnership, comanda.items, subtotal);
-    }
-
-    let total = subtotal;
-    const sv = dto.surchargeValue ?? 0;
-    const dv = dto.discountValue  ?? 0;
-    if (sv > 0 && dto.surchargeType) total += dto.surchargeType === 'percent' ? serviceFeeBase * sv / 100 : sv;
-    if (dv > 0 && dto.discountType)  total -= dto.discountType  === 'percent' ? subtotal       * dv / 100 : dv;
-    if (voucherDiscount > 0) total -= voucherDiscount;
-    if (partnershipDiscount > 0) total -= partnershipDiscount;
-    total = Math.max(0, total);
+    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, total } =
+      await this.computeClosure(comanda, dto);
 
     await this.paymentMethods.assertUsable(dto.payments.map((p) => p.method));
 
@@ -357,6 +394,44 @@ export class OrdersService {
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
+
+  /** Regras de totalização do fechamento: taxa de serviço, desconto, voucher e parceria. */
+  private async computeClosure(comanda: any, dto: ClosureAdjustments) {
+    const subtotal       = comanda.items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0);
+    const serviceFeeBase = this.serviceFeeBase(comanda.items);
+
+    let voucherDiscount = 0;
+    let voucher: any    = null;
+    if (dto.voucherId) {
+      voucher = await this.repo.findVoucherById(dto.voucherId);
+      if (!voucher) throw new BadRequestException('Voucher não encontrado');
+      const isRecurringVoucher = voucher.status === 'RECURRING';
+      if (!isRecurringVoucher && voucher.status !== 'PAID') {
+        throw new BadRequestException('Voucher não está disponível para uso');
+      }
+      if (isRecurringVoucher && voucher.dueDate && new Date(voucher.dueDate) < new Date()) {
+        throw new BadRequestException('Voucher recorrente vencido');
+      }
+      voucherDiscount = this.computeVoucherDiscount(voucher, comanda.items, subtotal);
+    }
+
+    let partnershipDiscount = 0;
+    let partnership: any     = null;
+    if (dto.partnershipId) {
+      partnership = await this.repo.findPartnershipById(dto.partnershipId);
+      if (!partnership) throw new BadRequestException('Parceria não encontrada');
+      this.assertPartnershipUsable(partnership);
+      partnershipDiscount = this.computePartnershipDiscount(partnership, comanda.items, subtotal);
+    }
+
+    const sv = dto.surchargeValue ?? 0;
+    const dv = dto.discountValue  ?? 0;
+    const surchargeAmount = sv > 0 && dto.surchargeType ? (dto.surchargeType === 'percent' ? serviceFeeBase * sv / 100 : sv) : 0;
+    const discountAmount  = dv > 0 && dto.discountType  ? (dto.discountType  === 'percent' ? subtotal * dv / 100 : dv) : 0;
+    const total = Math.max(0, subtotal + surchargeAmount - discountAmount - voucherDiscount - partnershipDiscount);
+
+    return { subtotal, surchargeAmount, discountAmount, voucher, voucherDiscount, partnership, partnershipDiscount, total };
+  }
 
   /** Calcula o desconto de um voucher, aplicando suas condições (dia da semana,
    * pedido mínimo, itens específicos) e tipo (percentual ou valor fixo). */

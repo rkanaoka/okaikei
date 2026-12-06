@@ -18,8 +18,27 @@ function handleBackendError(err: unknown, reply: FastifyReply, context: string):
         message: (err.response?.data as { message?: string })?.message ?? 'Invalid request.',
       });
     }
+    // O backend respondeu, mas recusou a chave: não é falha de rede. Antes isso virava
+    // "Could not reach local backend" e escondia a causa (LOCAL_API_KEY diferente nos dois lados).
+    if (status === 401 || status === 403) {
+      console.error(
+        `[routes/pedidos] ${context}: backend local recusou a chave (HTTP ${status}) — ` +
+          'confira se LOCAL_API_KEY da VPS é igual à do servidor do restaurante.',
+      );
+      return reply.status(502).send({
+        error: 'Bad gateway',
+        message: 'Não foi possível falar com o restaurante agora. Chame o atendente.',
+      });
+    }
+    if (status) {
+      console.error(`[routes/pedidos] ${context}: backend local respondeu HTTP ${status}`, err.response?.data);
+      return reply.status(502).send({
+        error: 'Bad gateway',
+        message: 'O restaurante não conseguiu registrar agora. Tente novamente em instantes.',
+      });
+    }
   }
-  console.error(`[routes/pedidos] ${context}:`, (err as Error).message);
+  console.error(`[routes/pedidos] ${context}: sem resposta do backend local —`, (err as Error).message);
   return reply.status(503).send({
     error: 'Service unavailable',
     message: 'Could not reach local backend. Please try again shortly.',

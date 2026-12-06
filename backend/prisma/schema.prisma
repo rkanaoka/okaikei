@@ -887,3 +887,22 @@ model NotaFiscalImportada {
   @@index([fornecedorId])
   @@map("notas_fiscais_importadas")
 }
+
+// ─── PDV Mobile ───────────────────────────────────────────────────────────────
+// Trilha das operações feitas pelo pdvmobile-app (acesso remoto): quem estava logado,
+// qual garçom autorizou e o que foi feito. Sem FKs: o histórico sobrevive ao resto.
+model PdvMobileOperation {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  userName   String   @map("user_name") @db.VarChar(100)
+  garcomId   String   @map("garcom_id") @db.Uuid
+  garcomName String   @map("garcom_name") @db.VarChar(100)
+  action     String   @db.VarChar(30) // CLOSE | CHANGE_TABLE | MERGE | PRINT_SUMMARY | REMOVE_SERVICE_FEE | APPLY_VOUCHER | APPLY_PARTNERSHIP
+  comandaId  String   @map("comanda_id") @db.Uuid
+  detail     Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([comandaId])
+  @@index([createdAt])
+  @@map("pdv_mobile_operations")
+}

@@ -160,3 +160,40 @@ services:
       - "traefik.http.routers.okaikei-estoque-http.rule=Host(`${ESTOQUE_DOMAIN:-estoque.bodogami.tech}`)"
       - "traefik.http.routers.okaikei-estoque-http.entrypoints=web"
       - "traefik.http.routers.okaikei-estoque-http.middlewares=https-redirect@docker"
+
+  # ── PDV Mobile (fechamento de comandas por celular/tablet) ───────────────────
+  # nginx: serve o SPA e faz proxy de /api/* → okaikei /pdv-mobile/* pelo mesmo
+  # túnel WireGuard (WSL) do cardápio, injetando a x-api-key. Login por usuário.
+  pdvmobile-app:
+    build:
+      context: ./pdvmobile-app
+      dockerfile: Dockerfile
+      args:
+        # Login com Google (config pública do Firebase, igual à do painel Admin)
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+    image: okaikei/pdvmobile-app:latest
+    container_name: okaikei_pdvmobile_app
+    restart: unless-stopped
+    environment:
+      LOCAL_BACKEND_URL: ${LOCAL_BACKEND_URL}
+      LOCAL_API_KEY: ${LOCAL_API_KEY}
+    networks:
+      - okaikei_internal
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.okaikei-pdv.rule=Host(`${PDVMOBILE_DOMAIN:-pdvmobile.bodogami.tech}`)"
+      - "traefik.http.routers.okaikei-pdv.entrypoints=websecure"
+      - "traefik.http.routers.okaikei-pdv.tls.certresolver=letsencrypt"
+      - "traefik.http.services.okaikei-pdv.loadbalancer.server.port=80"
+      # Redirect HTTP → HTTPS
+      - "traefik.http.routers.okaikei-pdv-http.rule=Host(`${PDVMOBILE_DOMAIN:-pdvmobile.bodogami.tech}`)"
+      - "traefik.http.routers.okaikei-pdv-http.entrypoints=web"
+      - "traefik.http.routers.okaikei-pdv-http.middlewares=https-redirect@docker"

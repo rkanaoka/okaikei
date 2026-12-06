@@ -14,9 +14,12 @@ Gateway público Fastify que roda na VPS do Bodogami.
 | `PORT`                | `4000`                       | Porta de escuta do servidor Fastify           |
 | `REDIS_URL`           | `redis://redis:6379`         | URL de conexão Redis                          |
 | `REDIS_PASSWORD`      | *(vazio)*                    | Senha do Redis                                |
-| `LOCAL_BACKEND_URL`   | `http://10.0.0.1:3000`       | IP WireGuard do servidor local                |
+| `LOCAL_BACKEND_URL`   | `http://10.0.0.1:3000`       | Backend local via WireGuard. Em produção: `http://10.0.0.2:3001` (wg0 do WSL; `socat` repassa para o backend em 127.0.0.1:3001) |
 | `LOCAL_API_KEY`       | `changeme_super_secret`      | Chave compartilhada VPS ↔ backend local       |
 | `CACHE_TTL_SECONDS`   | `300`                        | TTL do cache Redis em segundos (5 min)        |
+
+Diagnóstico: chave diferente nos dois lados → backend responde 401 → `/api/pedidos*` devolve 502 e o log
+da VPS mostra "backend local recusou a chave". 503 "Could not reach local backend" = sem resposta (túnel/socat/backend parado).
 
 ## Endpoints públicos (rate-limited: 30 req/min por IP)
 

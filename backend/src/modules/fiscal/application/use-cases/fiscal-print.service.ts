@@ -111,7 +111,7 @@ export class FiscalPrintService {
     }
     p.push(line('-'), row('Qtd. total de itens', String(items.length)), row('Valor total R$', brl(bruto)));
     if (desconto > 0) p.push(row('Descontos R$', `-${brl(desconto)}`));
-    if (outras > 0) p.push(row('Acrescimos R$', brl(outras)));
+    if (outras > 0) p.push(row('Acrescimos R$', `+${brl(outras)}`));
     p.push(CMD.BOLD_ON, row('VALOR A PAGAR R$', brl(total)), CMD.BOLD_OFF, line('-'), txt('FORMA DE PAGAMENTO\n'));
     for (const f of pagamentos) {
       p.push(row(FORMAS_PAGAMENTO_FOCUS[f.forma_pagamento] ?? `Forma ${f.forma_pagamento}`, brl(Number(f.valor_pagamento))));
@@ -128,7 +128,12 @@ export class FiscalPrintService {
       CMD.LF, qrCode(doc.qrcodeUrl as string), CMD.LF);
     if (protocolo) p.push(txt(`Protocolo de autorizacao: ${protocolo}\n`));
     if (dataAut) p.push(txt(`Data de autorizacao: ${fmtData(new Date(dataAut))}\n`));
-    p.push(CMD.LF, CMD.LF, CMD.CUT);
+    // Informações complementares no fim do cupom (ex.: "Taxa de servico: R$ 14,10;Comanda 42")
+    if (req.informacoes_adicionais_contribuinte) {
+      p.push(CMD.LF, txt(`${String(req.informacoes_adicionais_contribuinte)}\n`));
+    }
+    // Linhas em branco + corte configurados em Admin › Modelos de Impressão › Cupom Fiscal
+    p.push(await this.printing.ticketEndingFor('fiscal'));
     return Buffer.concat(p);
   }
 }

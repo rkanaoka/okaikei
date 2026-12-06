@@ -2,9 +2,11 @@ import { Inject, Injectable, Logger, BadRequestException } from '@nestjs/common'
 import { PRINTER_REPOSITORY_PORT, PrinterRepositoryPort } from '@/modules/ponto-de-venda/domain/repositories/printer-repository.port';
 import { ESC_POS_CLIENT_PORT, EscPosClientPort }          from '@/modules/ponto-de-venda/application/contracts/esc-pos-client.port';
 import {
-  TemplateType, DEFAULT_CONFIGS, DEFAULT_ENABLED, isTemplateType,
+  TemplateType, DEFAULT_CONFIGS, DEFAULT_ENABLED, isTemplateType, DEFAULT_FEED_LINES, MAX_FEED_LINES,
 } from '@/modules/ponto-de-venda/application/use-cases/print-template-defaults';
 import { PrintTemplatesService } from '@/modules/ponto-de-venda/application/use-cases/print-templates.service';
+import { OptionGroupsService } from '@/modules/ponto-de-venda/application/use-cases/option-groups.service';
+import { NotesGroup, parseItemNotes, wrapLine } from '@/modules/ponto-de-venda/application/use-cases/order-item-notes';
 import { PaymentMethodsService } from '@/modules/ponto-de-venda/application/use-cases/payment-methods.service';
 import { PrintRetryQueueService, PrintJobContext } from '@/modules/ponto-de-venda/application/use-cases/print-retry-queue.service';
 
@@ -20,11 +22,26 @@ const CMD = {
   DOUBLE_HEIGHT: Buffer.from([ESC, 0x21, 0x10]),
   NORMAL_SIZE:   Buffer.from([ESC, 0x21, 0x00]),
   LF:            Buffer.from([0x0a]),
+  DOUBLE_SIZE:   Buffer.from([ESC, 0x21, 0x30]),
+  REVERSE_ON:    Buffer.from([GS,  0x42, 0x01]),
+  REVERSE_OFF:   Buffer.from([GS,  0x42, 0x00]),
   CUT_PARTIAL:   Buffer.from([GS,  0x56, 0x01]),
   CUT_FULL:      Buffer.from([GS,  0x56, 0x00]),
 };
 
 function txt(s: string)          { return Buffer.from(s, 'latin1'); }
+
+/**
+ * Final do ticket conforme o modelo: N linhas em branco (feedLines) e o corte (cutMode
+ * 'partial' | 'full' | 'none'). Sem corte, o papel avança do mesmo jeito para destacar à mão.
+ */
+export function ticketEnding(cfg: Record<string, any> | undefined): Buffer {
+  const raw = Number(cfg?.feedLines);
+  const n = Number.isFinite(raw) ? Math.min(MAX_FEED_LINES, Math.max(0, Math.round(raw))) : DEFAULT_FEED_LINES;
+  const parts: Buffer[] = Array.from({ length: n }, () => CMD.LF);
+  if (cfg?.cutMode !== 'none') parts.push(cfg?.cutMode === 'full' ? CMD.CUT_FULL : CMD.CUT_PARTIAL);
+  return Buffer.concat(parts);
+}
 function line(c = '-', n = 32)  { return txt(c.repeat(n) + '\n'); }
 function fmtBRL(v: number)       { return `R$ ${v.toFixed(2).replace('.', ',')}`.padStart(9); }
 
@@ -55,7 +72,37 @@ export class PrintingService {
     private readonly templates: PrintTemplatesService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly retryQueue: PrintRetryQueueService,
+    private readonly optionGroups: OptionGroupsService,
   ) {}
+
+  // Catálogo de grupos de opções (para separar opções × observações no ticket). Cache curto:
+  // muda pouco e a impressão de pedido não deve esperar uma consulta a cada ticket.
+  private groupsCache: { at: number; byItem: Map<string, NotesGroup[]>; all: NotesGroup[] } | null = null;
+
+  private async notesGroups(): Promise<{ byItem: Map<string, NotesGroup[]>; all: NotesGroup[] }> {
+    if (this.groupsCache && Date.now() - this.groupsCache.at < 60_000) return this.groupsCache;
+    try {
+      const rows: any[] = await this.optionGroups.findAll();
+      const byItem = new Map<string, NotesGroup[]>();
+      const all: NotesGroup[] = [];
+      for (const g of rows ?? []) {
+        const group: NotesGroup = { name: String(g.name ?? ''), options: (g.options ?? []).map((o: any) => String(o.name)) };
+        all.push(group);
+        for (const mi of g.menuItems ?? []) byItem.set(mi.id, [...(byItem.get(mi.id) ?? []), group]);
+      }
+      this.groupsCache = { at: Date.now(), byItem, all };
+    } catch (err: any) {
+      this.logger.warn(`Grupos de opções indisponíveis para o ticket: ${err.message}`);
+      this.groupsCache = { at: Date.now(), byItem: new Map(), all: [] };
+    }
+    return this.groupsCache;
+  }
+
+  /** Grupos do item primeiro (vínculo atual); senão todos — o vínculo pode ter mudado depois do pedido. */
+  private groupsFor(menuItemId: string | undefined, catalog: { byItem: Map<string, NotesGroup[]>; all: NotesGroup[] }) {
+    const own = menuItemId ? catalog.byItem.get(menuItemId) ?? [] : [];
+    return [...own, ...catalog.all.filter((g) => !own.includes(g))];
+  }
 
   /**
    * Envio de impressões automáticas (pedido, recibo, cupom, junção): tenta na hora e,
@@ -95,12 +142,26 @@ export class PrintingService {
     return this.printerRepo.findByCategory(category);
   }
 
+  /** Final (linhas em branco + corte) do modelo — usado pelo DANFE-NFC-e do módulo fiscal. */
+  async ticketEndingFor(type: TemplateType): Promise<Buffer> {
+    return ticketEnding((await this.getTemplate(type)).config);
+  }
+
   private async getTemplate(type: TemplateType) {
     const tpl = await this.templates.getEffective(type);
     return { enabled: tpl.enabled, config: tpl.config };
   }
 
-  async printOrderItems(comanda: any, items: any[]) {
+  /**
+   * Reenvio manual de itens já lançados (botão por item no Caixa). Mesmo roteamento por
+   * categoria do pedido original, com o ticket marcado como REENVIO. Diferente do envio
+   * automático, informa o resultado para a tela.
+   */
+  async reprintOrderItems(comanda: any, items: any[]) {
+    return this.printOrderItems(comanda, items, { reprint: true });
+  }
+
+  async printOrderItems(comanda: any, items: any[], opts: { reprint?: boolean } = {}) {
     const byCategory: Record<string, any[]> = {};
     for (const item of items) {
       const targets: string[] = item.menuItem?.printCategories?.length
@@ -112,25 +173,36 @@ export class PrintingService {
       }
     }
 
+    const results: Array<{ category: string; status: 'printed' | 'queued' | 'skipped'; reason?: string }> = [];
+    const catalog = await this.notesGroups();
     await Promise.allSettled(
       Object.entries(byCategory).map(async ([cat, catItems]) => {
         const isTemplated = cat === 'kitchen' || cat === 'bar';
         const template = isTemplated
           ? await this.getTemplate(cat as TemplateType)
           : { enabled: true, config: DEFAULT_CONFIGS.kitchen };
-        if (!template.enabled) return;
+        if (!template.enabled) {
+          results.push({ category: cat, status: 'skipped', reason: 'modelo de impressão desativado' });
+          return;
+        }
 
         const printer = await this.getPrinter(cat);
         if (!printer || !printer.enabled) {
           this.logger.warn(`Impressora ${cat} não configurada ou desativada`);
+          results.push({ category: cat, status: 'skipped', reason: 'impressora não configurada ou desativada' });
           return;
         }
-        const ticket = this.buildOrderTicket(comanda, catItems, cat, template.config);
-        if (await this.deliver(printer, ticket, this.jobContext('Pedido', comanda, catItems))) {
-          this.logger.log(`Pedido impresso em ${cat} (${printer.ip})`);
+        const ticket = this.buildOrderTicket(comanda, catItems, cat, template.config, opts.reprint, catalog);
+        const label = opts.reprint ? 'Reenvio de pedido' : 'Pedido';
+        if (await this.deliver(printer, ticket, this.jobContext(label, comanda, catItems))) {
+          this.logger.log(`${label} impresso em ${cat} (${printer.ip})`);
+          results.push({ category: cat, status: 'printed' });
+        } else {
+          results.push({ category: cat, status: 'queued' });
         }
       }),
     );
+    return results;
   }
 
   async printReceipt(comanda: any, rawPayments: any[], total: number) {
@@ -174,7 +246,7 @@ export class PrintingService {
   async printSummary(comanda: any) {
     const printer = await this.getPrinter('cashier');
     if (!printer || !printer.enabled) throw new Error(`Impressora 'cashier' não configurada ou desativada`);
-    const ticket = this.buildSummaryTicket(comanda);
+    const ticket = this.buildSummaryTicket(comanda, (await this.getTemplate('receipt')).config);
     await this.escPos.send(printer.ip, printer.port, ticket);
     this.logger.log(`Resumo de conferência impresso (${printer.ip})`);
   }
@@ -182,7 +254,7 @@ export class PrintingService {
   async printMergeReceipt(table: any, snapshot: any[], merged: any) {
     const printer = await this.getPrinter('cashier');
     if (!printer || !printer.enabled) throw new Error(`Impressora 'cashier' não configurada ou desativada`);
-    const ticket = this.buildMergeReceiptTicket(table, snapshot, merged);
+    const ticket = this.buildMergeReceiptTicket(table, snapshot, merged, (await this.getTemplate('receipt')).config);
     if (await this.deliver(printer, ticket, this.jobContext('Comprovante de junção de mesas', { ...merged, table }))) {
       this.logger.log(`Comprovante de junção impresso (${printer.ip})`);
     }
@@ -201,7 +273,7 @@ export class PrintingService {
       txt(`Hora  : ${now}\n`),
       line('='),
       CMD.ALIGN_CENTER, txt(`Impressora OK!\n`),
-      CMD.LF, CMD.LF, CMD.CUT_PARTIAL,
+      ticketEnding({ cutMode: 'partial' }),
     ]);
     await this.escPos.send(printer.ip, printer.port, ticket);
     this.logger.log(`Teste impresso em ${label} (${printer.ip})`);
@@ -229,7 +301,7 @@ export class PrintingService {
 
     let ticket: Buffer;
     if (type === 'kitchen' || type === 'bar') {
-      ticket = this.buildOrderTicket(sampleComanda, sampleItems, type, cfg);
+      ticket = this.buildOrderTicket(sampleComanda, sampleItems, type, cfg, false, await this.notesGroups());
     } else if (type === 'receipt') {
       ticket = this.buildReceiptTicket({ ...sampleComanda, items: sampleItems }, samplePayments, sampleTotal, cfg);
     } else {
@@ -240,11 +312,21 @@ export class PrintingService {
 
   // ── Builders (lógica pura de montagem de tickets ESC/POS) ─────────────────
 
-  private buildOrderTicket(comanda: any, items: any[], category: string, cfg: Record<string, any>): Buffer {
+  private buildOrderTicket(
+    comanda: any, items: any[], category: string, cfg: Record<string, any>, reprint = false,
+    catalog: { byItem: Map<string, NotesGroup[]>; all: NotesGroup[] } = { byItem: new Map(), all: [] },
+  ): Buffer {
     const area = category.toUpperCase();
     const now  = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    // Reenvio: faixa em destaque (letra dupla, fundo preto) para a cozinha/bar não preparar em dobro sem querer
+    const reprintBanner = [
+      CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_SIZE, CMD.REVERSE_ON,
+      txt(` REENVIO \n`), CMD.REVERSE_OFF, CMD.NORMAL_SIZE, CMD.BOLD_OFF,
+    ];
     const parts: Buffer[] = [
-      CMD.INIT, CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
+      CMD.INIT,
+      ...(reprint ? [...reprintBanner, txt(`*** ITEM JA ENVIADO ANTES ***\n`), CMD.LF] : []),
+      CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
       txt(`BODOGAMI\n`), CMD.NORMAL_SIZE, CMD.BOLD_OFF,
       txt(`${area}\n`), line('='),
       CMD.ALIGN_LEFT,
@@ -257,11 +339,24 @@ export class PrintingService {
     for (const item of items) {
       const name = item.menuItem?.name ?? item.name;
       parts.push(CMD.BOLD_ON, txt(`${item.quantity}x  ${name}\n`), CMD.BOLD_OFF);
-      if (cfg.showObservacoes && item.notes) parts.push(txt(`    >> ${item.notes}\n`));
+      // Opções: uma por linha, só a opção (sem a pergunta do grupo), em negrito para leitura rápida.
+      // Observações livres: linha "OBS:" (respeita "Mostrar observações" do modelo).
+      const parsed = parseItemNotes(item.notes, this.groupsFor(item.menuItem?.id ?? item.menuItemId, catalog));
+      for (const opt of parsed.options) {
+        parts.push(CMD.BOLD_ON, ...wrapLine('   >> ', opt, 32).map((l) => txt(`${l}\n`)), CMD.BOLD_OFF);
+      }
+      if (cfg.showObservacoes) {
+        for (const obs of parsed.observations) parts.push(...wrapLine('   OBS: ', obs, 32).map((l) => txt(`${l}\n`)));
+      }
+      if (reprint && item.createdAt) {
+        const original = new Date(item.createdAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+        parts.push(txt(`    (pedido original: ${original})\n`));
+      }
     }
     parts.push(line('='));
     if (cfg.footerText) parts.push(CMD.ALIGN_CENTER, txt(`${cfg.footerText}\n`), CMD.ALIGN_LEFT);
-    parts.push(CMD.LF, CMD.LF, cfg.cutMode === 'full' ? CMD.CUT_FULL : CMD.CUT_PARTIAL);
+    if (reprint) parts.push(...reprintBanner, CMD.ALIGN_LEFT);
+    parts.push(ticketEnding(cfg));
     return Buffer.concat(parts);
   }
 
@@ -306,7 +401,7 @@ export class PrintingService {
     }
     parts.push(line('='), CMD.ALIGN_CENTER);
     if (cfg.footerText) parts.push(txt(`${cfg.footerText}\n`));
-    parts.push(CMD.LF, CMD.LF, cfg.cutMode === 'full' ? CMD.CUT_FULL : CMD.CUT_PARTIAL);
+    parts.push(ticketEnding(cfg));
     return Buffer.concat(parts);
   }
 
@@ -324,11 +419,11 @@ export class PrintingService {
       CMD.ALIGN_CENTER, CMD.BOLD_ON, txt(`${'TOTAL'.padEnd(10)}${fmtBRL(total)}\n`), CMD.BOLD_OFF, line('-'),
     );
     if (cfg.footerText) parts.push(txt(`${cfg.footerText}\n`));
-    parts.push(CMD.LF, CMD.LF, cfg.cutMode === 'full' ? CMD.CUT_FULL : CMD.CUT_PARTIAL);
+    parts.push(ticketEnding(cfg));
     return Buffer.concat(parts);
   }
 
-  private buildSummaryTicket(comanda: any): Buffer {
+  private buildSummaryTicket(comanda: any, endCfg?: Record<string, any>): Buffer {
     const now   = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     const items = comanda.items ?? [];
     const subtotal = items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0);
@@ -365,12 +460,12 @@ export class PrintingService {
       line('='), CMD.BOLD_ON, txt(`${'TOTAL PARCIAL'.padEnd(23)}${fmtBRL(total)}\n`), CMD.BOLD_OFF,
       line('='), CMD.ALIGN_CENTER,
       txt(`Documento sem valor fiscal\n`), txt(`Apenas para conferencia\n`),
-      CMD.LF, CMD.LF, CMD.CUT_PARTIAL,
+      ticketEnding({ ...endCfg, cutMode: endCfg?.cutMode === 'none' ? 'none' : 'partial' }),
     );
     return Buffer.concat(parts);
   }
 
-  private buildMergeReceiptTicket(table: any, snapshot: any[], merged: any): Buffer {
+  private buildMergeReceiptTicket(table: any, snapshot: any[], merged: any, endCfg?: Record<string, any>): Buffer {
     const now = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     const parts: Buffer[] = [
       CMD.INIT, CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
@@ -391,7 +486,7 @@ export class PrintingService {
       CMD.BOLD_ON, txt(`Comandas unificadas em #${merged.number}\n`), CMD.BOLD_OFF,
       txt(`Novo subtotal total: ${fmtBRL(mergedSubtotal)}\n`),
       line('='), CMD.ALIGN_CENTER, txt(`Comprovante interno - sem valor fiscal\n`),
-      CMD.LF, CMD.LF, CMD.CUT_PARTIAL,
+      ticketEnding({ ...endCfg, cutMode: endCfg?.cutMode === 'none' ? 'none' : 'partial' }),
     );
     return Buffer.concat(parts);
   }

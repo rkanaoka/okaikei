@@ -24,6 +24,6 @@ import { UsersController } from '@/runtimes/api/controllers/users.controller';
     FirebaseAdminProvider,
     { provide: USER_REPOSITORY_PORT, useClass: PrismaUserRepository },
   ],
-  exports: [JwtModule],
+  exports: [JwtModule, AuthService],
 })
 export class AuthModule {}

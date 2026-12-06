@@ -25,6 +25,9 @@ function orderGroups(groups: any[], order: string[]): any[] {
   return [...ordered, ...rest];
 }
 
+/** Token da comanda = id UUID; outro formato iria ao Prisma e viraria erro 500. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class CardapioDigitalService {
   private readonly logger = new Logger(CardapioDigitalService.name);
@@ -270,6 +273,7 @@ export class CardapioDigitalService {
   // ── GET /cardapio/comanda/:token ──────────────────────────────────────────
 
   async getComanda(token: string) {
+    if (!UUID_RE.test(token ?? '')) throw new NotFoundException('Comanda não encontrada');
     const comanda = await this.prisma.comanda.findUnique({
       where: { id: token },
       include: {
@@ -288,6 +292,7 @@ export class CardapioDigitalService {
     token: string,
     dto: { items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }> },
   ) {
+    if (!UUID_RE.test(token ?? '')) throw new NotFoundException('Comanda não encontrada');
     const comanda = await this.prisma.comanda.findUnique({ where: { id: token } });
     if (!comanda) throw new NotFoundException(`Comanda ${token} não encontrada`);
     if (comanda.status !== 'OPEN' && comanda.status !== 'PREPARING') {

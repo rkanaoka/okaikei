@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { comandasApi, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi } from '@/services/api';
+import { comandasApi, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi, printApi } from '@/services/api';
 import CurrencyInput from '@/components/CurrencyInput';
 import MenuItemPicker from '@/components/MenuItemPicker';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
@@ -95,6 +95,9 @@ const VOUCHER_STATUS_LABELS: Record<string,string> = {
   NEGOTIATION:'Negociação', PAID:'Pago', USED:'Usado', RECURRING:'Recorrente', CANCELLED:'Cancelado', EXPIRED:'Vencido',
 };
 
+/** Limite da observação livre de um item ao lançar no Caixa. */
+const OBS_MAX = 50;
+
 const ITEM_STATUS_CFG: Record<string,{label:string;color:string}> = {
   PENDING:   { label:'Pendente',  color:'#aaa' },
   SENT:      { label:'Enviado',   color:BRAND.orange },
@@ -166,11 +169,19 @@ export default function Caixa() {
   const [cancelGarcomLookupLoading, setCancelGarcomLookupLoading] = useState(false);
   const [cancelling, setCancelling]         = useState(false);
   const [cancelError, setCancelError]       = useState('');
+  // Reenvio de item para cozinha/bar (ticket sai marcado como REENVIO)
+  const [reprintTarget, setReprintTarget] = useState<any>(null);
+  const [reprinting, setReprinting]       = useState(false);
+  const [reprintError, setReprintError]   = useState('');
+  const [reprintNotice, setReprintNotice] = useState('');
 
   // Adicionar itens pela tela do caixa
   const [showAddItems, setShowAddItems]     = useState(false);
   const [menuItems, setMenuItems]           = useState<any[]>([]);
-  const [addCart, setAddCart]               = useState<{ item:any; qty:number; notes:string }[]>([]);
+  // notes = opções escolhidas (ex.: "Caldo: Shoyu"); obs = observação livre do operador (até OBS_MAX)
+  const [addCart, setAddCart]               = useState<{ item:any; qty:number; notes:string; obs?:string }[]>([]);
+  const [obsTarget, setObsTarget]           = useState<number | null>(null);
+  const [obsDraft, setObsDraft]             = useState('');
   const [askPrint, setAskPrint]             = useState(false);
   const [addingItems, setAddingItems]       = useState(false);
   const [addItemsError, setAddItemsError]   = useState('');
@@ -311,6 +322,23 @@ export default function Caixa() {
     updatePayment(idx, 'amount', amt);
   }
 
+  function openReprintModal(item: any) {
+    setReprintTarget(item); setReprintError('');
+  }
+
+  async function confirmReprint() {
+    if (!reprintTarget || !comanda) return;
+    setReprinting(true); setReprintError('');
+    try {
+      const r = await printApi.reprintItem(comanda.id, reprintTarget.id);
+      if (!r.ok) { setReprintError(r.error ?? 'Não foi possível reenviar.'); return; }
+      setReprintTarget(null);
+      setReprintNotice(`🔁 ${reprintTarget.menuItem?.name ?? 'Item'}: ${r.message ?? 'reenviado'}`);
+      window.setTimeout(() => setReprintNotice(''), 6000);
+    } catch (e: any) { setReprintError(e.message); }
+    finally { setReprinting(false); }
+  }
+
   function openCancelModal(item: any) {
     setCancelTarget(item);
     setCancelReasonId('');
@@ -375,7 +403,8 @@ export default function Caixa() {
   }
   function addToCartWithNotes(item: any, notes: string) {
     setAddCart(prev => {
-      const idx = prev.findIndex(c => c.item.id === item.id && (c.notes || '') === (notes || ''));
+      // Agrupa só com linhas iguais e sem observação (linha com observação fica separada)
+      const idx = prev.findIndex(c => c.item.id === item.id && (c.notes || '') === (notes || '') && !c.obs);
       if (idx >= 0) { const n=[...prev]; n[idx]={...n[idx],qty:n[idx].qty+1}; return n; }
       return [...prev, { item, qty:1, notes: notes || '' }];
     });
@@ -385,6 +414,28 @@ export default function Caixa() {
   }
   function removeFromCart(idx:number) {
     setAddCart(prev => prev.filter((_,i) => i !== idx));
+  }
+  function openObs(idx:number) {
+    setObsTarget(idx);
+    setObsDraft(addCart[idx]?.obs ?? '');
+  }
+  function saveObs() {
+    if (obsTarget === null) return;
+    const obs = obsDraft.trim().slice(0, OBS_MAX);
+    setAddCart(prev => {
+      const n = [...prev];
+      if (!n[obsTarget]) return prev;
+      n[obsTarget] = { ...n[obsTarget], obs };
+      // Ficou igual a outra linha (mesmo item, opções e observação)? junta as quantidades
+      const twin = n.findIndex((c, i) => i !== obsTarget && c.item.id === n[obsTarget].item.id
+        && (c.notes || '') === (n[obsTarget].notes || '') && (c.obs || '') === obs);
+      if (twin >= 0) {
+        n[twin] = { ...n[twin], qty: n[twin].qty + n[obsTarget].qty };
+        n.splice(obsTarget, 1);
+      }
+      return n;
+    });
+    setObsTarget(null);
   }
 
   // ── Opções vinculadas ao item ────────────────────────────────────────────
@@ -427,7 +478,11 @@ export default function Caixa() {
     if (!id || !addCart.length) return;
     setAddingItems(true); setAddItemsError('');
     try {
-      await comandasApi.addItems(id, addCart.map(c => ({ menuItemId:c.item.id, quantity:c.qty, notes:c.notes || undefined })), print);
+      await comandasApi.addItems(id, addCart.map(c => ({
+        menuItemId: c.item.id, quantity: c.qty,
+        // Opções + observação no mesmo campo (vai no ticket da cozinha/bar)
+        notes: [c.notes, c.obs?.trim()].filter(Boolean).join(' | ') || undefined,
+      })), print);
       setShowAddItems(false); setAskPrint(false); setAddCart([]);
       await load();
     } catch(e:any) {
@@ -677,6 +732,13 @@ export default function Caixa() {
       </div>
 
       <div style={{ maxWidth:640, margin:'0 auto', padding:'20px 16px' }}>
+        {reprintNotice && (
+          <div role="status" style={{ background:`${BRAND.green}18`, border:`1.5px solid ${BRAND.green}`, color:'#1d6b35',
+            borderRadius:12, padding:'10px 14px', fontSize:13, fontWeight:700, marginBottom:12 }}>
+            {reprintNotice}
+          </div>
+        )}
+
         {/* Items */}
         <div style={{ background:'#fff', borderRadius:16, border:`2px solid ${BRAND.navy}`, boxShadow:`4px 4px 0 ${BRAND.navy}15`, overflow:'hidden', marginBottom:16 }}>
           <div style={{ padding:'16px 20px', borderBottom:`1px solid #e8e2dc`, display:'flex', justifyContent:'space-between', alignItems:'center' }}>
@@ -704,6 +766,13 @@ export default function Caixa() {
                     <div style={{ fontSize:12, color:'#999' }}>{item.quantity}x {fmtBRL(item.unitPrice)}</div>
                     <div style={{ fontWeight:900, color:BRAND.navy, fontSize:15 }}>{fmtBRL(item.quantity * parseFloat(item.unitPrice))}</div>
                   </div>
+                  {item.status !== 'CANCELLED' && (
+                    <button onClick={()=>openReprintModal(item)} title="Reenviar item para a cozinha/bar"
+                      style={{ background:`${BRAND.navy}10`, border:`1.5px solid ${BRAND.navy}30`, borderRadius:8, color:BRAND.navy,
+                        fontSize:12, fontWeight:800, cursor:'pointer', padding:'5px 8px', fontFamily:'inherit', whiteSpace:'nowrap' }}>
+                      🔁 Reenviar
+                    </button>
+                  )}
                   {comanda?.status !== 'CLOSED' && (
                     <button onClick={()=>openCancelModal(item)} title="Cancelar item"
                       style={{ background:'none', border:'none', color:BRAND.red, fontSize:18, cursor:'pointer', padding:4 }}>
@@ -1068,6 +1137,85 @@ export default function Caixa() {
       )}
 
       {/* Cancelar item */}
+      {obsTarget !== null && addCart[obsTarget] && (
+        <div style={{ position:'fixed', inset:0, background:'rgba(13,27,42,.8)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:250, padding:16 }}
+          onClick={e=>{ if (e.target === e.currentTarget) setObsTarget(null); }}>
+          <form onSubmit={e=>{ e.preventDefault(); saveObs(); }}
+            style={{ background:BRAND.cream, borderRadius:20, border:`3px solid ${BRAND.navy}`, padding:'20px', width:'100%', maxWidth:400 }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12 }}>
+              <div style={{ fontWeight:900, fontSize:17, color:BRAND.navy }}>📝 Observação do item</div>
+              <button type="button" onClick={()=>setObsTarget(null)} style={{ background:'none', border:'none', fontSize:22, cursor:'pointer', color:BRAND.navy }}>✕</button>
+            </div>
+            <p style={{ fontSize:14, color:BRAND.navy, fontWeight:800, margin:'0 0 2px' }}>
+              {addCart[obsTarget].qty}x {addCart[obsTarget].item.name}
+            </p>
+            {addCart[obsTarget].notes && <p style={{ fontSize:12, color:'#777', margin:'0 0 10px' }}>{addCart[obsTarget].notes}</p>}
+            <input autoFocus value={obsDraft} maxLength={OBS_MAX}
+              onChange={e=>setObsDraft(e.target.value.slice(0, OBS_MAX))}
+              placeholder="Ex.: sem cebolinha, bem passado"
+              style={{ width:'100%', boxSizing:'border-box', border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'12px',
+                fontSize:15, outline:'none', fontFamily:'inherit', background:'#fff', marginTop:8 }} />
+            <div style={{ textAlign:'right', fontSize:12, fontWeight:700, marginTop:4,
+              color: obsDraft.length >= OBS_MAX ? BRAND.red : '#999' }}>
+              {obsDraft.length}/{OBS_MAX}
+            </div>
+            <div style={{ display:'flex', gap:10, marginTop:12 }}>
+              {addCart[obsTarget].obs && (
+                <button type="button" onClick={()=>{ setObsDraft(''); }}
+                  style={{ padding:'12px 14px', borderRadius:12, border:`2px solid ${BRAND.red}`, background:'#fff',
+                    color:BRAND.red, fontWeight:800, fontSize:14, cursor:'pointer', fontFamily:'inherit' }}>
+                  Limpar
+                </button>
+              )}
+              <button type="button" onClick={()=>setObsTarget(null)}
+                style={{ flex:1, padding:'12px', borderRadius:12, border:`2px solid ${BRAND.navy}`, background:'#fff',
+                  color:BRAND.navy, fontWeight:800, fontSize:14, cursor:'pointer', fontFamily:'inherit' }}>
+                Cancelar
+              </button>
+              <button type="submit"
+                style={{ flex:1.5, padding:'12px', borderRadius:12, border:'none', background:BRAND.navy,
+                  color:'#fff', fontWeight:900, fontSize:14, cursor:'pointer', fontFamily:'inherit' }}>
+                Salvar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {reprintTarget && (
+        <div style={{ position:'fixed', inset:0, background:'rgba(13,27,42,.8)', display:'flex', alignItems:'flex-end', justifyContent:'center', zIndex:150 }}
+          onClick={e=>{ if (e.target === e.currentTarget && !reprinting) setReprintTarget(null); }}>
+          <div style={{ background:BRAND.cream, borderRadius:'24px 24px 0 0', borderTop:`3px solid ${BRAND.navy}`, padding:'24px 20px 40px', width:'100%', maxWidth:420 }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
+              <div style={{ fontWeight:900, fontSize:18, color:BRAND.navy }}>🔁 Reenviar item</div>
+              <button onClick={()=>setReprintTarget(null)} disabled={reprinting}
+                style={{ background:'none', border:'none', fontSize:22, cursor:'pointer', color:BRAND.navy }}>✕</button>
+            </div>
+            <p style={{ fontSize:15, color:BRAND.navy, fontWeight:800, margin:'0 0 4px' }}>
+              {reprintTarget.quantity}x {reprintTarget.menuItem?.name ?? 'Item'}
+            </p>
+            {reprintTarget.notes && <p style={{ fontSize:13, color:BRAND.orange, margin:'0 0 8px' }}>📝 {reprintTarget.notes}</p>}
+            <p style={{ fontSize:13, color:'#555', lineHeight:1.5, margin:'8px 0 16px' }}>
+              O pedido deste item será impresso de novo na cozinha/bar com o aviso <b>REENVIO</b> em destaque.
+              Use quando o ticket não saiu ou se perdeu — não altera a conta.
+            </p>
+            {reprintError && <p style={{ color:BRAND.red, fontSize:13, fontWeight:700, margin:'0 0 12px' }}>{reprintError}</p>}
+            <div style={{ display:'flex', gap:10 }}>
+              <button onClick={()=>setReprintTarget(null)} disabled={reprinting}
+                style={{ flex:1, padding:'14px', borderRadius:12, border:`2px solid ${BRAND.navy}`, background:'#fff',
+                  color:BRAND.navy, fontWeight:800, fontSize:15, cursor:'pointer', fontFamily:'inherit' }}>
+                Voltar
+              </button>
+              <button onClick={confirmReprint} disabled={reprinting} autoFocus
+                style={{ flex:2, padding:'14px', borderRadius:12, border:'none', background:BRAND.navy,
+                  color:'#fff', fontWeight:900, fontSize:15, cursor: reprinting ? 'wait' : 'pointer', fontFamily:'inherit', opacity: reprinting ? .7 : 1 }}>
+                {reprinting ? 'Enviando…' : 'Confirmar reenvio'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {cancelTarget && (
         <div style={{ position:'fixed', inset:0, background:'rgba(13,27,42,.8)', display:'flex', alignItems:'flex-end', justifyContent:'center', zIndex:150 }}
           onClick={e=>{ if (e.target === e.currentTarget) setCancelTarget(null); }}>
@@ -1153,9 +1301,16 @@ export default function Caixa() {
                       <div key={idx} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'6px 0', borderBottom: idx < addCart.length-1 ? '1px solid #f0ebe5' : 'none' }}>
                         <div>
                           <span style={{ fontSize:13, fontWeight:600, color:BRAND.navy }}>{c.item.name}</span>
-                          {c.notes && <div style={{ fontSize:11, color:BRAND.orange, marginTop:2 }}>📝 {c.notes}</div>}
+                          {c.notes && <div style={{ fontSize:11, color:'#777', marginTop:2 }}>{c.notes}</div>}
+                          {c.obs && <div style={{ fontSize:11, color:BRAND.orange, marginTop:2, fontWeight:700 }}>📝 {c.obs}</div>}
                         </div>
                         <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+                          <button onClick={()=>openObs(idx)} title={c.obs ? 'Editar observação' : 'Adicionar observação'}
+                            style={{ height:24, padding:'0 8px', borderRadius:999, border:`1.5px solid ${c.obs ? BRAND.orange : BRAND.navy}`,
+                              background: c.obs ? `${BRAND.orange}18` : 'transparent', color: c.obs ? BRAND.orange : BRAND.navy,
+                              cursor:'pointer', fontWeight:800, fontSize:11, fontFamily:'inherit', whiteSpace:'nowrap' }}>
+                            📝 {c.obs ? 'Editar' : 'Obs.'}
+                          </button>
                           <button onClick={()=>changeCartQty(idx,-1)} style={{ width:24, height:24, borderRadius:'50%', border:`1.5px solid ${BRAND.navy}`, background:'transparent', cursor:'pointer', fontWeight:900 }}>−</button>
                           <span style={{ fontWeight:800, minWidth:16, textAlign:'center' }}>{c.qty}</span>
                           <button onClick={()=>changeCartQty(idx,+1)} style={{ width:24, height:24, borderRadius:'50%', border:`1.5px solid ${BRAND.navy}`, background:'transparent', cursor:'pointer', fontWeight:900 }}>+</button>

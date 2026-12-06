@@ -19,6 +19,7 @@ valida entrada (DTOs), delega para use-cases e retorna resposta.
 | `payment-methods.controller.ts` | payment-methods    | `/api/payment-methods` |
 | `sync.controller.ts`          | sync                 | `/api/sync`          |
 | `fiscal.controller.ts`        | fiscal               | `/api/fiscal`        |
+| `pdv-mobile.controller.ts`    | pdv-mobile           | `/pdv-mobile` (VPS)  |
 
 ## Regras obrigatórias
 1. Importar service do módulo via `@/modules/*/application/use-cases/`

@@ -9,7 +9,7 @@ import { CartProvider, useCart } from './lib/CartContext';
 import { MenuProvider, useMenu } from './lib/MenuContext';
 import { FavoritesProvider } from './lib/FavoritesContext';
 import WelcomeScreen from './components/WelcomeScreen';
-import { getSession, setSession } from './lib/session';
+import { getSession, setSession, clearSession, isComandaOpen } from './lib/session';
 import { mesaApi, pedidosApi } from './lib/api';
 import { getQrTable, isQrTableUsable, isQrTableExpired, updateQrTable, QrTable } from './lib/qrTable';
 
@@ -37,6 +37,18 @@ function Shell() {
 
   const session = getSession();
   const [qrTable, setQrTable] = useState<QrTable | null>(getQrTable);
+  // Força re-render quando a sessão (localStorage) é descartada
+  const [, setSessionVersion] = useState(0);
+  const dropSession = () => { clearSession(); setSessionVersion((v) => v + 1); };
+
+  // Comanda salva no aparelho já fechada/cancelada (ex.: visita de outro dia) ou inexistente:
+  // esquece, senão "Enviar para minha comanda" tenta usar uma comanda que não aceita itens.
+  useEffect(() => {
+    if (!session) return;
+    pedidosApi.get(session.token)
+      .then((c) => { if (!isComandaOpen(c.status)) dropSession(); })
+      .catch((err) => { if (err?.response?.status === 404) dropSession(); });
+  }, [session?.token]);
 
   // QR lido: troca pelo código de acesso temporário gerado no backend (o código do QR
   // não fica guardado). Falha de rede mantém o pendente para tentar de novo ao reabrir.
@@ -89,7 +101,21 @@ function Shell() {
   async function handleAddToExisting() {
     const s = getSession();
     if (!s) return;
-    await pedidosApi.addItems(s.token, cart.items);
+    try {
+      await pedidosApi.addItems(s.token, cart.items);
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const msg: string = err?.response?.data?.message ?? '';
+      // Comanda fechada no caixa enquanto o cliente montava o carrinho: abre um pedido novo
+      // (pede nome/mesa) mantendo o carrinho, em vez de falhar sem explicação.
+      if (status === 404 || /não está aberta/i.test(msg)) {
+        dropSession();
+        cart.close();
+        setIdentModalOpen(true);
+        return;
+      }
+      throw err;
+    }
     cart.clear();
     cart.close();
     navigate('/comanda');
