@@ -6,7 +6,7 @@ Publicado na VPS em `https://pdvmobile.bodogami.tech`, com o mesmo visual do `ca
 próprio: tudo vem do okaikei pelo mesmo túnel WireGuard (WSL) do cardápio.
 
 Funções: listar comandas abertas, ver itens, fechar conta (várias formas, dividir, troco), remover taxa
-de serviço, aplicar voucher e cupom de parceria, trocar de mesa, juntar comandas, imprimir resumo.
+de serviço, dar desconto (com motivo), aplicar voucher e cupom de parceria, trocar de mesa, juntar comandas, imprimir resumo.
 
 ## Caminho de uma requisição
 ```
@@ -21,11 +21,16 @@ A `x-api-key` existe só no nginx (e no proxy do Vite em dev). O navegador nunca
 - Sessão **fixa de 60 minutos**, assinada com segredo próprio (token do Admin não vale aqui e vice-versa).
   Usuário desativado/sem permissão perde o acesso na hora.
 - **Toda operação pede o código de 3 dígitos do garçom**, conferido no servidor junto com a operação:
-  fechar, remover taxa, aplicar voucher, aplicar cupom, trocar mesa, juntar, imprimir resumo. Ajustes são
+  fechar, remover taxa, aplicar desconto, aplicar voucher, aplicar cupom, trocar mesa, juntar, imprimir resumo. Ajustes são
   autorizados ao escolher e conferidos de novo no fechamento. Desfazer um ajuste antes de fechar não pede código.
 - Limite de tentativas (login, código de garçom, voucher) no backend e no nginx.
 - Operações registradas na tabela `pdv_mobile_operations` (usuário, garçom, ação, comanda, detalhes).
 - Fechamento simultâneo (Caixa × celular) é bloqueado no banco: só um conclui.
+
+## Desconto
+- Igual ao Caixa: R$ ou %, com motivo **opcional** dos cadastrados no Admin. Escolher o motivo preenche o valor;
+  alterar o valor ou o tipo limpa o motivo. Com motivo, o backend usa o tipo/valor do cadastro.
+- O backend recusa percentual acima de 100% e valor digitado acima do subtotal.
 
 ## Regras de UI
 - Totais vêm **sempre** do servidor (`POST /comandas/:id/preview`) — não recalcular descontos no app.
@@ -36,7 +41,7 @@ A `x-api-key` existe só no nginx (e no proxy do Vite em dev). O navegador nunca
 ```
 src/
   lib/        api.ts (cliente), session.tsx (60 min), firebase.ts, format.ts (centavos), useWide.ts
-  components/ ui.tsx (Button/Sheet/…), GarcomSheet.tsx (teclado do código), TopBar.tsx, Icons.tsx
+  components/ ui.tsx (Button/Sheet/…), GarcomSheet.tsx (teclado do código), DiscountSection.tsx, TopBar.tsx, Icons.tsx
   pages/      LoginPage, ComandasPage, ComandaPage (mesa/juntar/resumo), CheckoutPage (fechamento)
 nginx.conf.template, pdv-proxy.inc.template   # envsubst no start do container
 ```
@@ -58,5 +63,5 @@ npm run dev                  # http://localhost:5177
 6. Admin › Configurações › Usuários: marcar **PDV Mobile** para quem vai usar.
 
 ## Não pertence aqui
-- Lançar/cancelar itens, abrir comanda, desconto manual, sangria/caixa → tela do Caixa (`frontend/`).
+- Lançar/cancelar itens, abrir comanda, cadastrar motivos de desconto, sangria/caixa → tela do Caixa (`frontend/`).
 - Regra de venda → `backend/src/modules/ponto-de-venda`.

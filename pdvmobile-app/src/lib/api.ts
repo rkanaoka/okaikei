@@ -24,10 +24,14 @@ export interface Preview {
 export interface PaymentMethod { code: string; label: string; color: string }
 export interface Voucher { id: string; code: string; status: string }
 export interface Partnership { id: string; code: string; name: string }
-export interface Adjustments { serviceFee: boolean; voucherCode?: string | null; partnershipCode?: string | null }
+export type DiscountType = 'fixed' | 'percent';
+export interface DiscountReason { id: string; label: string; type: DiscountType; value: number }
+export interface Discount { type: DiscountType; value: number; reasonId?: string | null }
+export interface Adjustments { serviceFee: boolean; discount?: Discount | null; voucherCode?: string | null; partnershipCode?: string | null }
 export interface CloseRequest extends Adjustments {
   garcomCode: string;
   serviceFeeGarcomCode?: string;
+  discountGarcomCode?: string;
   voucherPassword?: string;
   voucherGarcomCode?: string;
   partnershipGarcomCode?: string;
@@ -87,11 +91,12 @@ export const api = {
   comanda: (id: string) => get<Comanda>(`/comandas/${id}`),
   tables: () => get<TableInfo[]>('/tables'),
   paymentMethods: () => get<PaymentMethod[]>('/payment-methods'),
+  discountReasons: () => get<DiscountReason[]>('/discount-reasons'),
   voucher: (code: string) => get<Voucher>(`/vouchers/${encodeURIComponent(code)}`),
   partnership: (code: string) => get<Partnership>(`/partnerships/${encodeURIComponent(code)}`),
 
   preview: (id: string, adj: Adjustments) => post<Preview>(`/comandas/${id}/preview`, adj),
-  authorize: (id: string, body: Adjustments & { garcomCode: string; action: 'remove_service_fee' | 'apply_voucher' | 'apply_partnership'; voucherPassword?: string }) =>
+  authorize: (id: string, body: Adjustments & { garcomCode: string; action: 'remove_service_fee' | 'apply_discount' | 'apply_voucher' | 'apply_partnership'; voucherPassword?: string }) =>
     post<{ garcom: { code: string; name: string }; preview: Preview }>(`/comandas/${id}/authorize`, body),
   close: (id: string, body: CloseRequest) => post<{ ok: true; number: number; subtotal: number; total: number }>(`/comandas/${id}/close`, body),
   changeTable: (id: string, garcomCode: string, tableId: string) => post<Comanda>(`/comandas/${id}/table`, { garcomCode, tableId }),

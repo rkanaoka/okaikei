@@ -61,6 +61,12 @@ export class PdvMobileController {
     return this.pdv.listPaymentMethods();
   }
 
+  @Get('discount-reasons')
+  @UseGuards(PdvSessionGuard)
+  discountReasons() {
+    return this.pdv.listDiscountReasons();
+  }
+
   @Get('vouchers/:code')
   @UseGuards(PdvSessionGuard)
   voucher(@Param('code') code: string, @Req() req: any) {

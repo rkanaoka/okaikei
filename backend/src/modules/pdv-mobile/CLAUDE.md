@@ -3,7 +3,7 @@
 ## Responsabilidade
 API do `pdvmobile-app` (`/pdv-mobile/*`, ver `runtimes/api/controllers/pdv-mobile.controller.ts`).
 Não contém regra de venda: usa os services do PDV (`OrdersService.previewClose/closeComanda/changeTable/mergeInto`,
-vouchers, parcerias, garçons) e o `AuthService` para identificar o usuário.
+vouchers, parcerias, garçons, motivos de desconto) e o `AuthService` para identificar o usuário.
 
 ## Camadas de proteção
 1. `ApiKeyGuard` — só o nginx da VPS chama (`x-api-key` = `LOCAL_API_KEY`).

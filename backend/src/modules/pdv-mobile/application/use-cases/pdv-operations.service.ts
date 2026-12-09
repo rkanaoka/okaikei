@@ -4,6 +4,7 @@ import { TablesService } from '@/modules/ponto-de-venda/application/use-cases/ta
 import { VouchersService } from '@/modules/ponto-de-venda/application/use-cases/vouchers.service';
 import { PartnershipsService } from '@/modules/ponto-de-venda/application/use-cases/partnerships.service';
 import { GarconsService } from '@/modules/ponto-de-venda/application/use-cases/garcons.service';
+import { ReasonsService } from '@/modules/ponto-de-venda/application/use-cases/reasons.service';
 import { PaymentMethodsService } from '@/modules/ponto-de-venda/application/use-cases/payment-methods.service';
 import { PDV_OPERATION_REPOSITORY_PORT, PdvOperationRepositoryPort } from '@/modules/pdv-mobile/domain/repositories/pdv-operation-repository.port';
 import { AttemptLimiter } from '@/modules/pdv-mobile/application/use-cases/attempt-limiter';
@@ -13,8 +14,16 @@ import type { PdvUser } from '@/modules/pdv-mobile/application/use-cases/pdv-aut
 const DEFAULT_SERVICE_FEE = { type: 'percent', value: 10 };
 const ACTIVE = ['OPEN', 'PREPARING'];
 
+export interface DiscountInput {
+  type?: string;
+  value?: number;
+  /** Motivo cadastrado no Admin. Quando informado, tipo e valor são os do motivo. */
+  reasonId?: string | null;
+}
+
 export interface Adjustments {
   serviceFee?: boolean;
+  discount?: DiscountInput | null;
   voucherCode?: string | null;
   partnershipCode?: string | null;
 }
@@ -23,6 +32,8 @@ export interface CloseInput extends Adjustments {
   garcomCode: string;
   /** Código do garçom que autorizou retirar a taxa de serviço (obrigatório quando serviceFee = false). */
   serviceFeeGarcomCode?: string;
+  /** Código do garçom que autorizou o desconto (obrigatório quando houver desconto). */
+  discountGarcomCode?: string;
   voucherPassword?: string;
   voucherGarcomCode?: string;
   partnershipGarcomCode?: string;
@@ -50,6 +61,7 @@ export class PdvOperationsService {
     private readonly partnerships: PartnershipsService,
     private readonly garcons: GarconsService,
     private readonly paymentMethods: PaymentMethodsService,
+    private readonly reasons: ReasonsService,
     @Inject(PDV_OPERATION_REPOSITORY_PORT) private readonly log: PdvOperationRepositoryPort,
   ) {}
 
@@ -95,6 +107,11 @@ export class PdvOperationsService {
     return all.map((m) => ({ code: m.code, label: m.label, color: m.color }));
   }
 
+  async listDiscountReasons() {
+    const all: any[] = (await this.reasons.listDiscountReasons()) as any;
+    return all.map((r) => ({ id: r.id, label: r.label, type: r.type, value: Number(r.value) }));
+  }
+
   async findVoucher(user: PdvUser, code: string) {
     return this.limited(this.voucherAttempts, user.id, () => this.vouchers.findByCode(String(code ?? '')));
   }
@@ -126,16 +143,41 @@ export class PdvOperationsService {
   // ── Totais e autorizações ────────────────────────────────────────────────
 
   /** Converte as escolhas do app nos parâmetros do fechamento do PDV (códigos → ids). */
-  private async toClosure(comandaId: string, adj: Adjustments): Promise<ClosureAdjustments> {
-    const out: ClosureAdjustments = {};
+  private async toClosure(comandaId: string, adj: Adjustments): Promise<ClosureAdjustments & { discountReasonId?: string }> {
+    const out: ClosureAdjustments & { discountReasonId?: string } = {};
+    const c = await this.getComanda(comandaId);
     if (adj.serviceFee !== false) {
-      const c = await this.getComanda(comandaId);
       out.surchargeType = c.serviceFee.type;
       out.surchargeValue = c.serviceFee.value;
+    }
+    if (adj.discount) {
+      const d = await this.resolveDiscount(adj.discount, c.subtotal);
+      out.discountType = d.type;
+      out.discountValue = d.value;
+      out.discountReasonId = d.reason?.id;
     }
     if (adj.voucherCode) out.voucherId = (await this.vouchers.findByCode(adj.voucherCode)).id;
     if (adj.partnershipCode) out.partnershipId = (await this.partnerships.findUsableByCode(adj.partnershipCode) as any).id;
     return out;
+  }
+
+  /** Desconto manual (valor digitado) ou de um motivo cadastrado, como na tela do Caixa. */
+  private async resolveDiscount(input: DiscountInput, subtotal: number) {
+    let reason: { id: string; label: string; type: string; value: number } | undefined;
+    if (input.reasonId) {
+      reason = (await this.listDiscountReasons()).find((r) => r.id === input.reasonId);
+      if (!reason) throw new BadRequestException('Motivo de desconto não encontrado');
+    }
+    const type = reason ? reason.type : String(input.type ?? '');
+    const value = Math.round(Number(reason ? reason.value : input.value) * 100) / 100;
+    if (type !== 'percent' && type !== 'fixed') throw new BadRequestException('Tipo de desconto inválido');
+    if (!Number.isFinite(value) || value <= 0) throw new BadRequestException('Informe um valor de desconto maior que zero');
+    if (type === 'percent' && value > 100) throw new BadRequestException('O desconto não pode passar de 100%');
+    // Valor digitado acima do consumo é quase sempre erro de digitação (zeraria a conta).
+    if (!reason && type === 'fixed' && value > subtotal + 0.001) {
+      throw new BadRequestException('O desconto não pode passar do subtotal da comanda');
+    }
+    return { type, value, reason };
   }
 
   async preview(comandaId: string, adj: Adjustments) {
@@ -152,13 +194,18 @@ export class PdvOperationsService {
 
   /** Autoriza um ajuste no momento em que o operador o escolhe (será conferido de novo no fechamento). */
   async authorize(user: PdvUser, comandaId: string, input: Adjustments & {
-    garcomCode: string; action: 'remove_service_fee' | 'apply_voucher' | 'apply_partnership'; voucherPassword?: string;
+    garcomCode: string; action: 'remove_service_fee' | 'apply_discount' | 'apply_voucher' | 'apply_partnership'; voucherPassword?: string;
   }) {
     const garcom = await this.requireGarcom(user, input.garcomCode);
     let action: string;
     const detail: Record<string, unknown> = {};
     if (input.action === 'remove_service_fee') {
       action = 'REMOVE_SERVICE_FEE';
+    } else if (input.action === 'apply_discount') {
+      if (!input.discount) throw new BadRequestException('Informe o desconto');
+      const d = await this.resolveDiscount(input.discount, (await this.getComanda(comandaId)).subtotal);
+      action = 'APPLY_DISCOUNT';
+      Object.assign(detail, { tipo: d.type, valor: d.value, motivo: d.reason?.label ?? null });
     } else if (input.action === 'apply_voucher') {
       if (!input.voucherCode) throw new BadRequestException('Informe o código do voucher');
       const v = await this.usableVoucher(user, input.voucherCode, input.voucherPassword);
@@ -184,6 +231,7 @@ export class PdvOperationsService {
     // Cada ajuste precisa da própria autorização, conferida aqui (não se confia no app).
     const authorized: Record<string, string> = {};
     if (input.serviceFee === false) authorized.semTaxaDeServico = (await this.requireGarcom(user, input.serviceFeeGarcomCode)).name;
+    if (input.discount) authorized.desconto = (await this.requireGarcom(user, input.discountGarcomCode)).name;
     if (input.voucherCode) {
       authorized.voucher = (await this.requireGarcom(user, input.voucherGarcomCode)).name;
       await this.usableVoucher(user, input.voucherCode, input.voucherPassword);
@@ -209,6 +257,9 @@ export class PdvOperationsService {
     });
     await this.record(user, garcom, 'CLOSE', comandaId, {
       total: result.total, pagamentos: payments, voucher: input.voucherCode ?? undefined,
+      desconto: input.discount
+        ? { tipo: adjustments.discountType, valor: adjustments.discountValue, motivoId: adjustments.discountReasonId ?? null }
+        : undefined,
       parceria: input.partnershipCode ?? undefined, autorizacoes: authorized,
     });
     return { ok: true, number: result.comanda.number, subtotal: result.subtotal, total: result.total };

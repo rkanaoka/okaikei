@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Adjustments, api, ApiError, Comanda, Partnership, PaymentMethod, Preview, Voucher } from '../lib/api';
+import DiscountSection, { AppliedDiscount } from '../components/DiscountSection';
 import { fromCents, toCents } from '../lib/format';
 import { useWide } from '../lib/useWide';
 import { APP_MAX_WIDTH, C, money, RADIUS } from '../theme';
@@ -24,6 +25,7 @@ export default function CheckoutPage() {
 
   // Ajustes — cada um só vale depois de autorizado com o código de um garçom
   const [feeRemoved, setFeeRemoved] = useState<{ garcomCode: string; garcomName: string } | null>(null);
+  const [discount, setDiscount] = useState<AppliedDiscount | null>(null);
   const [voucher, setVoucher] = useState<Applied | null>(null);
   const [partnership, setPartnership] = useState<Applied | null>(null);
 
@@ -45,7 +47,10 @@ export default function CheckoutPage() {
   const seq = useRef(0);
   const closed = useRef(false); // conta já fechada: para de recalcular
 
-  const adjustments: Adjustments = { serviceFee: !feeRemoved, voucherCode: voucher?.code ?? null, partnershipCode: partnership?.code ?? null };
+  const adjustments: Adjustments = {
+    serviceFee: !feeRemoved, discount: discount?.discount ?? null,
+    voucherCode: voucher?.code ?? null, partnershipCode: partnership?.code ?? null,
+  };
   const adjKey = JSON.stringify(adjustments);
 
   // O total vem sempre do servidor (mesmas regras do fechamento) — o app não recalcula descontos.
@@ -135,6 +140,7 @@ export default function CheckoutPage() {
       const r = await api.close(id, {
         ...adjustments, garcomCode: code, payments: paymentsToSend(), printReceipt,
         serviceFeeGarcomCode: feeRemoved?.garcomCode,
+        discountGarcomCode: discount?.garcomCode,
         voucherPassword: voucher?.password, voucherGarcomCode: voucher?.garcomCode,
         partnershipGarcomCode: partnership?.garcomCode,
       });
@@ -193,6 +199,7 @@ export default function CheckoutPage() {
               <>
                 {line('Subtotal', money(preview.subtotal))}
                 {line('Taxa de serviço', feeRemoved ? 'removida' : money(preview.serviceFee), feeRemoved ? C.danger : C.text)}
+                {preview.discount > 0 && line(`Desconto${discount?.reasonLabel ? ` (${discount.reasonLabel})` : ''}`, `− ${money(preview.discount)}`, C.success)}
                 {preview.voucherDiscount > 0 && line(`Voucher ${preview.voucherCode}`, `− ${money(preview.voucherDiscount)}`, C.success)}
                 {preview.partnershipDiscount > 0 && line(`Cupom ${preview.partnershipCode}`, `− ${money(preview.partnershipDiscount)}`, C.success)}
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 24, fontWeight: 700, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
@@ -211,6 +218,9 @@ export default function CheckoutPage() {
               </>
             ) : <Button variant="danger" onClick={() => setAsking('fee')}>Remover taxa de serviço</Button>}
           </section>
+
+          <DiscountSection comandaId={id} adjustments={adjustments} applied={discount}
+            onApply={(d) => { setDiscount(d); followTotal(); }} onRemove={() => { setDiscount(null); followTotal(); }} />
 
           <section style={section}>
             <h2 style={{ fontSize: 15 }}>Voucher</h2>
