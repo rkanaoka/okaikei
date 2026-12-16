@@ -9,6 +9,7 @@ import { FiscalSettingsService } from './application/use-cases/fiscal-settings.s
 import { FiscalAuditService }    from './application/use-cases/fiscal-audit.service';
 import { FiscalItemsService }    from './application/use-cases/fiscal-items.service';
 import { FiscalTemplatesService } from './application/use-cases/fiscal-templates.service';
+import { FiscalLookupService } from './application/use-cases/fiscal-lookup.service';
 import { FiscalPrintService }    from './application/use-cases/fiscal-print.service';
 import { NfceService }           from './application/use-cases/nfce.service';
 import { NfceMapper }            from './application/mappers/nfce.mapper';
@@ -29,7 +30,7 @@ import { FiscalController } from '@/runtimes/api/controllers/fiscal.controller';
   imports: [AuthModule, PontoDeVendaModule],
   controllers: [FiscalController],
   providers: [
-    FiscalSettingsService, FiscalAuditService, FiscalItemsService, FiscalTemplatesService, FiscalPrintService, NfceService, NfceMapper,
+    FiscalSettingsService, FiscalAuditService, FiscalItemsService, FiscalTemplatesService, FiscalLookupService, FiscalPrintService, NfceService, NfceMapper,
     ComandaClosedListener, FiscalJobs,
     { provide: FISCAL_REPOSITORY_PORT, useClass: PrismaFiscalRepository },
     FocusNfeClient,

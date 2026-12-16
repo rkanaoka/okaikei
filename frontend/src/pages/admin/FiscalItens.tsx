@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import FiscalCodeInput from './FiscalCodeInput';
 import { fiscalApi, FiscalItemData, FiscalItemRow, FiscalTemplate } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, Field, ModalShell, TableHead, inputStyle } from './shared';
 import { ICMS_CST, ICMS_CSOSN, PIS_COFINS, IBS_CBS_CST, ORIGENS } from './fiscalOptions';
@@ -283,9 +284,9 @@ export default function FiscalItens() {
             </ul>
           )}
           <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))', gap:'0 16px' }}>
-            <Field label="NCM (8 dígitos)"><input value={edit.form.ncm} maxLength={10} onChange={(e) => set({ ncm: e.target.value })} style={inputStyle} {...dis} /></Field>
-            <Field label="CEST (7 dígitos, se houver ST)"><input value={edit.form.cest} maxLength={9} onChange={(e) => set({ cest: e.target.value })} style={inputStyle} {...dis} /></Field>
-            <Field label="CFOP (4 dígitos)"><input value={edit.form.cfop} maxLength={4} onChange={(e) => set({ cfop: e.target.value })} style={inputStyle} {...dis} /></Field>
+            <Field label="NCM (8 dígitos)"><FiscalCodeInput kind="ncm" value={edit.form.ncm} onChange={(v) => set({ ncm: v })} style={inputStyle} disabled={!!dis.disabled} /></Field>
+            <Field label="CEST (se o NCM tiver CEST e houver ST)"><FiscalCodeInput kind="cest" value={edit.form.cest} ncm={edit.form.ncm} onChange={(v) => set({ cest: v })} style={inputStyle} disabled={!!dis.disabled} /></Field>
+            <Field label="CFOP (4 dígitos)"><FiscalCodeInput kind="cfop" value={edit.form.cfop} onChange={(v) => set({ cfop: v })} style={inputStyle} disabled={!!dis.disabled} /></Field>
             <Field label="Unidade comercial"><input value={edit.form.unidadeComercial} maxLength={6} onChange={(e) => set({ unidadeComercial: e.target.value })} style={inputStyle} {...dis} /></Field>
             <Field label="Origem da mercadoria">
               <select value={edit.form.icmsOrigem} onChange={(e) => set({ icmsOrigem: e.target.value })} style={inputStyle} {...dis}>

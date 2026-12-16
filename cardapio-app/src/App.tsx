@@ -9,6 +9,9 @@ import { CartProvider, useCart } from './lib/CartContext';
 import { MenuProvider, useMenu } from './lib/MenuContext';
 import { FavoritesProvider } from './lib/FavoritesContext';
 import WelcomeScreen from './components/WelcomeScreen';
+import PaymentStatusModal from './components/PaymentStatusModal';
+import { isPaymentRequired, type PaymentRequired, type PaymentStatus } from './lib/types';
+import { getPendingPayment, savePendingPayment, clearPendingPayment, type PendingPayment } from './lib/pendingPayment';
 import { getSession, setSession, clearSession, isComandaOpen } from './lib/session';
 import { mesaApi, pedidosApi } from './lib/api';
 import { getQrTable, isQrTableUsable, isQrTableExpired, updateQrTable, QrTable } from './lib/qrTable';
@@ -56,7 +59,8 @@ function Shell() {
     const qr = qrTable?.pendingQr;
     if (!qr) return;
     mesaApi.createAccess(qr)
-      .then(({ code, label, expiresAt }) => setQrTable(updateQrTable({ pendingQr: undefined, code, label, expiresAt, invalid: false })))
+      .then(({ code, label, expiresAt, digitalPayment }) =>
+        setQrTable(updateQrTable({ pendingQr: undefined, code, label, expiresAt, digitalPayment: !!digitalPayment, invalid: false })))
       .catch((err) => {
         if (err?.response?.status === 404) setQrTable(updateQrTable({ pendingQr: undefined, invalid: true }));
       });
@@ -70,6 +74,29 @@ function Shell() {
     return () => window.clearInterval(t);
   }, [qrTable?.expiresAt]);
 
+  // Pagamento digital em andamento (voltou do checkout, ou reabriu o app no meio do pagamento)
+  const [pendingPayment, setPendingPayment] = useState<PendingPayment | null>(getPendingPayment);
+
+  /** Mesa com pagamento digital: guarda o pagamento e vai para o checkout do provedor (Stripe). */
+  function goToCheckout(p: PaymentRequired, kind: 'NEW' | 'ADD', customerName: string, tableLabel: string) {
+    savePendingPayment({ id: p.paymentId, kind, customerName, tableLabel });
+    // O carrinho fica salvo: só é limpo quando o pagamento for aprovado
+    window.location.assign(p.checkoutUrl);
+  }
+
+  function handlePaymentPaid(st: PaymentStatus) {
+    if (!st.comandaToken) return;
+    const prev = getSession();
+    const p = pendingPayment;
+    setSession({
+      token: st.comandaToken,
+      customerName: p?.customerName || prev?.customerName || '',
+      tableNumber: p?.tableLabel || prev?.tableNumber || qrTable?.label || '',
+    });
+    setSessionVersion((v) => v + 1);
+    cart.clear();
+  }
+
   async function handleConfirmOrder(customerName: string) {
     if (!isQrTableUsable(qrTable)) {
       throw new Error(isQrTableExpired(qrTable)
@@ -82,15 +109,22 @@ function Shell() {
       notes: c.notes,
       selectedOptionIds: c.selectedOptionIds,
     }));
-    let comanda;
+    let result;
     try {
-      comanda = await pedidosApi.create({ customerName, tableToken: qrTable.code, tableId: qrTable.tableId, items: payload });
+      result = await pedidosApi.create({ customerName, tableToken: qrTable.code, tableId: qrTable.tableId, items: payload });
     } catch (err: any) {
       const msg: string | undefined = err?.response?.data?.message;
       // Venceu no servidor (relógio do aparelho adiantado/atrasado): passa a pedir nova leitura do QR
       if (qrTable.code && msg?.includes('expirou')) setQrTable(updateQrTable({ expiresAt: new Date().toISOString() }));
       throw new Error(msg || 'Erro ao enviar pedido. Tente novamente.');
     }
+    if (isPaymentRequired(result)) {
+      goToCheckout(result, 'NEW', customerName, qrTable.label);
+      // Mantém o modal em "enviando" até o navegador sair para o checkout
+      await new Promise(() => undefined);
+      return;
+    }
+    const comanda = result;
     setSession({ token: comanda.token, customerName, tableNumber: comanda.tableNumber ?? qrTable.label });
     cart.clear();
     setIdentModalOpen(false);
@@ -101,8 +135,9 @@ function Shell() {
   async function handleAddToExisting() {
     const s = getSession();
     if (!s) return;
+    let result;
     try {
-      await pedidosApi.addItems(s.token, cart.items);
+      result = await pedidosApi.addItems(s.token, cart.items);
     } catch (err: any) {
       const status = err?.response?.status;
       const msg: string = err?.response?.data?.message ?? '';
@@ -115,6 +150,11 @@ function Shell() {
         return;
       }
       throw err;
+    }
+    if (isPaymentRequired(result)) {
+      goToCheckout(result, 'ADD', s.customerName, s.tableNumber);
+      await new Promise(() => undefined);
+      return;
     }
     cart.clear();
     cart.close();
@@ -146,6 +186,7 @@ function Shell() {
           setIdentModalOpen(true);
         }}
         onAddToExisting={handleAddToExisting}
+        payFirst={!!qrTable?.digitalPayment}
       />
 
       {/* Boas-vindas: uma vez por visita (sessionStorage) */}
@@ -160,6 +201,17 @@ function Shell() {
         />
       )}
 
+      {pendingPayment && (
+        <PaymentStatusModal
+          pending={pendingPayment}
+          onPaid={handlePaymentPaid}
+          onSettled={clearPendingPayment}
+          onRetry={() => { setPendingPayment(null); cart.open(); }}
+          onClose={() => setPendingPayment(null)}
+          onViewComanda={() => { setPendingPayment(null); navigate('/comanda'); }}
+        />
+      )}
+
       <IdentModal
         open={identModalOpen}
         onClose={() => {
@@ -170,6 +222,7 @@ function Shell() {
         qrTable={qrTable}
         itemCount={cart.count}
         total={cart.total}
+        payFirst={!!qrTable?.digitalPayment}
       />
     </>
   );

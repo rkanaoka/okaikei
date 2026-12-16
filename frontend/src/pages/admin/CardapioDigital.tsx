@@ -3,6 +3,7 @@ import {
   cardapioDigitalApi, DigitalMenuAdminData, DigitalMenuOffer, DigitalMenuSettings,
 } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, Field, inputStyle, fmtBRL } from './shared';
+import CardapioDigitalPagamento from './CardapioDigitalPagamento';
 
 // Mesma cor de destaque do cardapio-app (ver cardapio-app/src/theme.ts)
 const CORAL = '#FF7247';
@@ -57,7 +58,8 @@ function Section({ icon, title, description, enabled, onToggle, children }: {
   );
 }
 
-export default function CardapioDigital() {
+/** Aba "Vitrine": boas-vindas, ofertas, destaques, avaliações e favoritos. */
+function VitrineTab() {
   const [data, setData]       = useState<DigitalMenuAdminData | null>(null);
   const [draft, setDraft]     = useState<DigitalMenuSettings | null>(null);
   const [saved, setSaved]     = useState<string>('');   // JSON do último estado salvo, para detectar alterações
@@ -132,11 +134,7 @@ export default function CardapioDigital() {
     !ratingFilter.trim() || i.name.toLowerCase().includes(ratingFilter.trim().toLowerCase()));
 
   return (
-    <div style={{ paddingBottom: 90, maxWidth: 860 }}>
-      <PageHeader
-        title="Cardápio Digital"
-        subtitle="Vitrine do cardápio que o cliente acessa pelo QR Code da mesa"
-      />
+    <div style={{ paddingBottom: 90 }}>
 
       {s.isSample && (
         <div style={{ background: '#FFF8E1', border: '1px solid #FFD60A', borderRadius: 10, padding: '12px 16px', marginBottom: 16, fontSize: 13, color: '#6b5a00' }}>
@@ -387,6 +385,36 @@ export default function CardapioDigital() {
         <Btn variant="ghost" disabled={!dirty || saving} onClick={() => { setDraft(data.settings); setErr(''); setOkMsg(''); }}>Descartar</Btn>
         <Btn onClick={save} disabled={saving || (!dirty && !s.isSample)}>{saving ? 'Salvando...' : 'Salvar alterações'}</Btn>
       </div>
+    </div>
+  );
+}
+
+const TABS = [
+  { id: 'vitrine',   label: 'Vitrine' },
+  { id: 'pagamento', label: 'Pagamento digital' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
+
+export default function CardapioDigital() {
+  const [tab, setTab] = useState<TabId>('vitrine');
+  return (
+    <div style={{ maxWidth: 860 }}>
+      <PageHeader
+        title="Cardápio Digital"
+        subtitle="Cardápio que o cliente acessa pelo QR Code da mesa"
+      />
+      <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '1px solid #eee', marginBottom: 18 }}>
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} style={{
+            background: 'none', border: 'none', cursor: 'pointer', padding: '10px 16px', marginBottom: -1,
+            fontSize: 13, fontWeight: 700, color: tab === t.id ? BRAND.navy : '#aaa',
+            borderBottom: tab === t.id ? `2.5px solid ${BRAND.orange}` : '2.5px solid transparent',
+          }}>{t.label}</button>
+        ))}
+      </div>
+      {/* Cada aba tem seu próprio salvar; as duas ficam montadas para não perder rascunho ao trocar */}
+      <div style={{ display: tab === 'vitrine' ? 'block' : 'none' }}><VitrineTab /></div>
+      <div style={{ display: tab === 'pagamento' ? 'block' : 'none' }}><CardapioDigitalPagamento /></div>
     </div>
   );
 }

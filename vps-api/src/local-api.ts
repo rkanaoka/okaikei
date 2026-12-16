@@ -44,6 +44,8 @@ export interface CreatePedidoBody {
   tableToken?: string;
   tableId?: string;
   tableNumber?: number | string;
+  /** Origem do cardapio-app — retorno do checkout do pagamento digital. */
+  returnUrl?: string;
   items: PedidoItem[];
 }
 
@@ -59,6 +61,7 @@ export interface PedidoResponse {
 
 export interface AddItemsBody {
   items: PedidoItem[];
+  returnUrl?: string;
 }
 
 export interface AddItemsResponse {
@@ -73,9 +76,13 @@ export async function createMesaAccess(qrToken: string): Promise<{ code: string;
   return response.data;
 }
 
-export async function createPedido(body: CreatePedidoBody): Promise<PedidoResponse> {
+/**
+ * Cria o pedido. status 201 = comanda criada e enviada à cozinha; 202 = mesa com pagamento
+ * digital: `{ paymentRequired, paymentId, checkoutUrl }` (nada vai à cozinha antes da aprovação).
+ */
+export async function createPedido(body: CreatePedidoBody): Promise<{ status: number; data: PedidoResponse }> {
   const response = await localApi.post<PedidoResponse>('/cardapio/pedido', body);
-  return response.data;
+  return { status: response.status, data: response.data };
 }
 
 export async function getComanda(token: string): Promise<PedidoResponse> {
@@ -83,7 +90,34 @@ export async function getComanda(token: string): Promise<PedidoResponse> {
   return response.data;
 }
 
-export async function addPedidoItems(token: string, body: AddItemsBody): Promise<AddItemsResponse> {
+export async function addPedidoItems(token: string, body: AddItemsBody): Promise<{ status: number; data: AddItemsResponse }> {
   const response = await localApi.post<AddItemsResponse>(`/cardapio/comanda/${token}/items`, body);
+  return { status: response.status, data: response.data };
+}
+
+// ── Pagamento digital ───────────────────────────────────────────────────────
+
+export interface PagamentoStatus {
+  id: string;
+  status: 'PENDING' | 'PAID' | 'FAILED' | 'CANCELED' | 'EXPIRED';
+  comandaToken: string | null;
+  checkoutUrl: string | null;
+  message: string;
+  [key: string]: unknown;
+}
+
+export async function getPagamento(id: string): Promise<PagamentoStatus> {
+  const response = await localApi.get<PagamentoStatus>(`/cardapio/pagamentos/${encodeURIComponent(id)}`, { timeout: 20_000 });
+  return response.data;
+}
+
+export async function cancelarPagamento(id: string): Promise<PagamentoStatus> {
+  const response = await localApi.post<PagamentoStatus>(`/cardapio/pagamentos/${encodeURIComponent(id)}/cancelar`, {}, { timeout: 20_000 });
+  return response.data;
+}
+
+/** Repassa o webhook do provedor (corpo BRUTO + assinatura) — a validação é feita no restaurante. */
+export async function forwardPaymentWebhook(provider: string, payload: string, signature: string): Promise<unknown> {
+  const response = await localApi.post(`/cardapio/pagamentos/webhook/${encodeURIComponent(provider)}`, { payload, signature }, { timeout: 20_000 });
   return response.data;
 }

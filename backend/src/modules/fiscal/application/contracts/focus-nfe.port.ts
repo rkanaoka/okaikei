@@ -20,6 +20,8 @@ export interface FocusResponse {
   codigo?: string;           // codigo do erro Focus (ex.: erro_validacao_schema)
   mensagem?: string;
   erros?: Array<{ codigo?: string; mensagem?: string; campo?: string }>;
+  /** Cabeçalho X-Total-Count das consultas paginadas (NCM/CFOP). */
+  total?: number;
 }
 
 /** Porta da API Focus NFe (NFC-e). Implementação: infrastructure/api-clients/focus-nfe.client.ts */
@@ -30,4 +32,10 @@ export interface FocusNfePort {
   inutilizar(body: { cnpj: string; serie: string; numero_inicial: string; numero_final: string; justificativa: string }): Promise<FocusResponse>;
   enviarEmail(ref: string, emails: string[]): Promise<FocusResponse>;
   absoluteUrl(path?: string | null): Promise<string | null>;
+  /** GET /v2/ncms — codigo (início, 1-8 dígitos) ou descricao; até 50 por página (offset). */
+  consultarNcms(params: { codigo?: string; descricao?: string; offset?: number }): Promise<FocusResponse>;
+  /** GET /v2/ncms/{codigo} — NCM exato (8 dígitos); 404 = não existe. */
+  consultarNcm(codigo: string): Promise<FocusResponse>;
+  /** GET /v2/cfops — codigo (início, 1-4 dígitos) ou descricao; até 50 por página (offset). */
+  consultarCfops(params: { codigo?: string; descricao?: string; offset?: number }): Promise<FocusResponse>;
 }

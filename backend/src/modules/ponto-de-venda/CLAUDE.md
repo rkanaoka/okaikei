@@ -46,6 +46,10 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
   por categoria do pedido; o ticket sai com faixa **REENVIO** (letra dupla, fundo invertido) no topo e no rodapé e
   o horário do pedido original. Não altera status nem valores. Devolve onde imprimiu / ficou na fila de contingência.
 
+## Exportação do cardápio (`GET /api/menu/export`, permissão 'cardapio')
+- `MenuExportService` gera .xlsx (exceljs): abas Cardápio (todos os pratos, inclusive indisponíveis, com impressão,
+  horário, opções e dados fiscais), Opções e Categorias. Botão "⬇ Exportar Excel" em Admin › Cardápio › Itens.
+
 ## Dependências externas
 - SyncModule (`@/modules/sync/`) — enfileiramento de eventos de sync
 - GatewayModule (global) — WEBSOCKET_PUBLISHER_PORT

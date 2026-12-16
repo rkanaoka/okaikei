@@ -6,7 +6,7 @@ function isAxiosError(err: unknown): err is AxiosError {
   return (err as AxiosError).isAxiosError === true;
 }
 
-function handleBackendError(err: unknown, reply: FastifyReply, context: string): FastifyReply {
+export function handleBackendError(err: unknown, reply: FastifyReply, context: string): FastifyReply {
   if (isAxiosError(err)) {
     const status = err.response?.status;
     if (status === 404) {
@@ -43,6 +43,14 @@ function handleBackendError(err: unknown, reply: FastifyReply, context: string):
     error: 'Service unavailable',
     message: 'Could not reach local backend. Please try again shortly.',
   });
+}
+
+/** Origem do app (retorno do checkout). O backend só usa se o admin não fixou o endereço. */
+function returnUrlOf(req: FastifyRequest): string | undefined {
+  const body = (req.body ?? {}) as { returnUrl?: unknown };
+  const fromBody = typeof body.returnUrl === 'string' ? body.returnUrl : undefined;
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  return fromBody ?? origin;
 }
 
 interface CreatePedidoRequestBody {
@@ -95,8 +103,9 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
-        const result = await createPedido(req.body as CreatePedidoBody);
-        return reply.status(201).send(result);
+        const { status, data } = await createPedido({ ...(req.body as CreatePedidoBody), returnUrl: returnUrlOf(req) });
+        // 202 = mesa com pagamento digital: o app redireciona para o checkout
+        return reply.status(status === 202 ? 202 : 201).header('Cache-Control', 'no-store').send(data);
       } catch (err) {
         return handleBackendError(err, reply, 'POST /api/pedidos');
       }
@@ -165,8 +174,8 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
-        const result = await addPedidoItems(token, req.body as AddItemsBody);
-        return reply.send(result);
+        const { status, data } = await addPedidoItems(token, { ...(req.body as AddItemsBody), returnUrl: returnUrlOf(req) });
+        return reply.status(status === 202 ? 202 : 200).header('Cache-Control', 'no-store').send(data);
       } catch (err) {
         return handleBackendError(err, reply, `POST /api/pedidos/${token}/items`);
       }

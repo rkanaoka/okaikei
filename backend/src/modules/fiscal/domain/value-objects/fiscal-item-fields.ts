@@ -5,6 +5,7 @@
 // o que não for informado fica vazio e o item aparece como "pendência fiscal".
 // A tributação precisa ser validada pelo contador responsável.
 
+import { cestsForNcm, findCest, formatCest, ncmHasCest } from './cest-catalog';
 export type RegimeTributario = 'simples' | 'normal';
 export type Severity = 'error' | 'warning';
 
@@ -251,6 +252,18 @@ export function findIssues(
   need('pisSituacao', d.pisSituacao, 'CST do PIS');
   need('cofinsSituacao', d.cofinsSituacao, 'CST da COFINS');
 
+  // CEST informado que não pertence ao NCM (tabela oficial) — provável erro de digitação
+  const cestInf = clean(d.cest)?.replace(/\D/g, '');
+  const ncmDig = clean(d.ncm)?.replace(/\D/g, '');
+  if (cestInf && ncmDig?.length === 8) {
+    const entry = findCest(cestInf);
+    if (!entry) {
+      out.push({ field: 'cest', message: `CEST ${formatCest(cestInf)} não existe na tabela oficial (Convênio ICMS 142/18)`, severity: 'warning' });
+    } else if (!ncmHasCest(ncmDig) || !cestsForNcm(ncmDig).some((c) => c.cest === cestInf)) {
+      out.push({ field: 'cest', message: `CEST ${formatCest(cestInf)} não está vinculado ao NCM ${ncmDig}`, severity: 'warning' });
+    }
+  }
+
   const st = clean(d.icmsSituacao);
   if (st) {
     const isSimples = (ICMS_CSOSN_SIMPLES as readonly string[]).includes(st);
@@ -261,10 +274,17 @@ export function findIssues(
     if (opts.regime === 'normal' && !isNormal) {
       out.push({ field: 'icmsSituacao', message: 'Emitente no regime normal exige CST (2 dígitos), não CSOSN', severity: 'error' });
     }
-    if (CEST_REQUIRED.includes(st) && !clean(d.cest)) {
-      out.push({ field: 'cest', message: 'CEST obrigatório para ICMS-ST', severity: 'error' });
-    } else if (CEST_RECOMMENDED.includes(st) && !clean(d.cest)) {
-      out.push({ field: 'cest', message: 'Confirme com o contador se este item exige CEST (ST anterior)', severity: 'warning' });
+    // CEST × NCM pela tabela oficial (Convênio ICMS 142/2018): NCM sem CEST vinculado não exige CEST
+    // — o cadastro fica completo com o CEST vazio.
+    const ncmCests = cestsForNcm(d.ncm);
+    const cest = clean(d.cest)?.replace(/\D/g, '');
+    if (!cest && ncmCests.length) {
+      const sug = ncmCests.slice(0, 3).map((c) => formatCest(c.cest)).join(', ') + (ncmCests.length > 3 ? '…' : '');
+      if (CEST_REQUIRED.includes(st)) {
+        out.push({ field: 'cest', message: `CEST obrigatório para ICMS-ST — o NCM tem CEST vinculado (ex.: ${sug})`, severity: 'error' });
+      } else if (CEST_RECOMMENDED.includes(st)) {
+        out.push({ field: 'cest', message: `NCM com CEST vinculado (ex.: ${sug}) — confirme com o contador se este item exige CEST`, severity: 'warning' });
+      }
     }
     const missing = (keys: string[]) => keys.filter((k) => d.extra?.[k] === undefined || d.extra[k] === '');
     const ST = ['icms_modalidade_base_calculo_st', 'icms_aliquota_st'];

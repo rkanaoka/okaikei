@@ -24,6 +24,7 @@ import { IMAGE_PROCESSOR_PORT }           from './application/contracts/image-pr
 
 // Application — Use Cases (Services)
 import { MenuService }           from './application/use-cases/menu.service';
+import { MenuExportService }     from './application/use-cases/menu-export.service';
 import { OptionGroupsService }   from './application/use-cases/option-groups.service';
 import { OrdersService }         from './application/use-cases/orders.service';
 import { TablesService }         from './application/use-cases/tables.service';
@@ -91,6 +92,7 @@ import { PaymentMethodsController } from '@/runtimes/api/controllers/payment-met
   providers: [
     // Services
     MenuService,
+    MenuExportService,
     OptionGroupsService,
     OrdersService,
     TablesService,

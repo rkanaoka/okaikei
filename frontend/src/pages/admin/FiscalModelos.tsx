@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import FiscalCodeInput from './FiscalCodeInput';
 import { fiscalApi, FiscalTemplate, FiscalTemplateCfop, FiscalTemplateData } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, Field, ModalShell, TableHead, inputStyle, labelStyle } from './shared';
 import { ICMS_CST, ICMS_CSOSN, PIS_COFINS, IBS_CBS_CST, ORIGENS, MOD_BC, MOD_BC_ST, IPI_CST } from './fiscalOptions';
@@ -227,7 +228,7 @@ export default function FiscalModelos() {
             <Field label="Observação interna (opcional)"><input value={form.description} maxLength={300} onChange={(e) => set({ description: e.target.value })} style={inputStyle} /></Field>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0 18px' }}>
-            <Field label="NCM * (8 dígitos)"><input value={form.ncm} maxLength={10} onChange={(e) => set({ ncm: e.target.value })} placeholder="2206.00.90" style={inputStyle} /></Field>
+            <Field label="NCM * (8 dígitos)"><FiscalCodeInput kind="ncm" value={form.ncm} onChange={(v) => set({ ncm: v })} style={inputStyle} /></Field>
             <Field label="Origem da mercadoria *">
               <Sel value={form.origem} onChange={(x) => set({ origem: x })} options={Object.entries(ORIGENS).map(([c, l]) => [c, `${c} — ${l}`])} />
             </Field>
@@ -301,9 +302,9 @@ export default function FiscalModelos() {
           {tab === 'cfops' && (
             <div>
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', marginBottom: 14 }}>
-                <div style={{ width: 200 }}><label style={labelStyle}>CFOP</label>
-                  <input value={newCfop} maxLength={5} placeholder="Ex.: 5405" onChange={(e) => setNewCfop(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && addCfop()} style={inputStyle} /></div>
+                <div style={{ width: 320 }}><label style={labelStyle}>CFOP</label>
+                  <FiscalCodeInput kind="cfop" value={newCfop} onChange={setNewCfop} onEnter={addCfop}
+                    placeholder="Código ou descrição (ex.: 5405, venda)" style={inputStyle} /></div>
                 <Btn small onClick={addCfop}>+ Adicionar</Btn>
               </div>
               {form.cfops.length === 0 && <p style={{ fontSize: 13, color: '#aaa' }}>Nenhum CFOP. Adicione ao menos um — o produto escolhe qual usar.</p>}
@@ -353,7 +354,7 @@ export default function FiscalModelos() {
           {tab === 'cest' && (
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '0 18px' }}>
-                <Field label="CEST (7 dígitos)"><input value={form.cest} maxLength={9} placeholder="02.023.00" onChange={(e) => set({ cest: e.target.value })} style={inputStyle} /></Field>
+                <Field label="CEST (7 dígitos)"><FiscalCodeInput kind="cest" value={form.cest} ncm={form.ncm} onChange={(v) => set({ cest: v })} style={inputStyle} /></Field>
               </div>
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: '#444', cursor: form.cest.trim() ? 'pointer' : 'not-allowed', marginBottom: 12 }}>
                 <input type="checkbox" checked={form.escalaRelevante} disabled={!form.cest.trim()}
@@ -366,7 +367,8 @@ export default function FiscalModelos() {
                 </Field>
               </div>
               <p style={{ fontSize: 11, color: '#888' }}>
-                O CEST é obrigatório para itens com ICMS-ST. A tabela oficial de CEST/NCM não é embutida no sistema: digite o código informado pelo contador.
+                O CEST só é exigido quando o NCM tem CEST vinculado na tabela oficial (Convênio ICMS 142/2018) e há ICMS-ST.
+                NCM sem CEST vinculado: o modelo fica completo com o CEST vazio. Na dúvida, confirme com o contador.
               </p>
             </div>
           )}

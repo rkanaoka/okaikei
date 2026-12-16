@@ -11,9 +11,11 @@ interface Props {
   onOrder: () => void;
   /** Com comanda aberta: envia os itens direto para ela. */
   onAddToExisting: () => Promise<void>;
+  /** Mesa com pagamento digital: "Pagar e enviar…" (o pedido só vai à cozinha após aprovação). */
+  payFirst?: boolean;
 }
 
-export default function CartDrawer({ onOrder, onAddToExisting }: Props) {
+export default function CartDrawer({ onOrder, onAddToExisting, payFirst }: Props) {
   const cart = useCart();
   const session = getSession();
   const [sending, setSending] = useState(false);
@@ -239,7 +241,9 @@ export default function CartDrawer({ onOrder, onAddToExisting }: Props) {
                 }}
               >
                 <IconBag size={20} strokeWidth={2} />
-                {sending ? 'Enviando…' : session ? 'Enviar para minha comanda' : 'Fazer pedido'}
+                {sending
+                  ? (payFirst ? 'Abrindo pagamento…' : 'Enviando…')
+                  : session ? (payFirst ? 'Pagar e enviar para minha comanda' : 'Enviar para minha comanda') : 'Fazer pedido'}
               </button>
             </footer>
           </>

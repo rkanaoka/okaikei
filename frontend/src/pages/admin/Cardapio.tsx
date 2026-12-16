@@ -26,6 +26,23 @@ export default function Cardapio() {
   const [err, setErr]               = useState('');
   const [cropFile, setCropFile]     = useState<File | null>(null);   // foto aberta no editor
   const [photoInfo, setPhotoInfo]   = useState('');                  // "13,2 MB → 96 KB"
+  const [exporting, setExporting]   = useState(false);
+
+  // Baixa a planilha gerada no backend (todos os pratos, opções e categorias)
+  async function exportMenu() {
+    setExporting(true);
+    try {
+      const blob = await menuApi.exportXlsx();
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `cardapio-bodogami-${today}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e: any) {
+      window.alert(`Não foi possível exportar o cardápio: ${e.message}`);
+    } finally { setExporting(false); }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -197,7 +214,12 @@ export default function Cardapio() {
       <PageHeader
         title="Cardápio"
         subtitle={section === 'itens' ? `${items.length} itens cadastrados` : 'Grupos de opções para personalizar itens'}
-        action={section === 'itens' ? <Btn onClick={openNew}>+ Novo Item</Btn> : undefined}
+        action={section === 'itens' ? (
+          <div style={{ display:'flex', gap:8 }}>
+            <Btn variant="ghost" onClick={exportMenu} disabled={exporting}>{exporting ? 'Gerando…' : '⬇ Exportar Excel'}</Btn>
+            <Btn onClick={openNew}>+ Novo Item</Btn>
+          </div>
+        ) : undefined}
       />
 
       {/* Section switcher */}

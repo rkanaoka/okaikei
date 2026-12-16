@@ -1,13 +1,12 @@
-import { Inject, Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
 import * as sharp from 'sharp';
 import { randomBytes } from 'crypto';
-import { RedisService } from '@/shared/infrastructure/cache/redis.service';
-import { WEBSOCKET_PUBLISHER_PORT, WebSocketPublisherPort } from '@/shared/application/contracts/websocket-publisher.port';
-import { PrintingService } from '@/modules/ponto-de-venda/application/use-cases/printing.service';
-import { OrdersService } from '@/modules/ponto-de-venda/application/use-cases/orders.service';
 import { uuidv7 } from 'uuidv7';
 import { CardapioDigitalSettingsService } from './cardapio-digital-settings.service';
+import { CardapioOrderWriterService, EnrichedOrderItem } from './cardapio-order-writer.service';
+import { DigitalPaymentService, PaymentRequiredResponse } from './digital-payment.service';
+import { DigitalPaymentSettingsService } from './digital-payment-settings.service';
 
 const OPTION_GROUPS_INCLUDE = {
   optionGroups: {
@@ -30,15 +29,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 @Injectable()
 export class CardapioDigitalService {
-  private readonly logger = new Logger(CardapioDigitalService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: CardapioDigitalSettingsService,
-    private readonly printing: PrintingService,
-    private readonly orders: OrdersService,
-    private readonly redis: RedisService,
-    @Inject(WEBSOCKET_PUBLISHER_PORT) private readonly wsPublisher: WebSocketPublisherPort,
+    private readonly writer: CardapioOrderWriterService,
+    private readonly payments: DigitalPaymentService,
+    private readonly paymentSettings: DigitalPaymentSettingsService,
   ) {}
 
   // ── GET /cardapio/menu ────────────────────────────────────────────────────
@@ -176,7 +172,9 @@ export class CardapioDigitalService {
       .deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } })
       .catch(() => undefined);
 
-    return { code, label: table.label, expiresAt: expiresAt.toISOString() };
+    // digitalPayment: só para o app rotular o botão ("Pagar e enviar"); quem decide é o pedido
+    const digitalPayment = await this.paymentSettings.requiresPayment(table);
+    return { code, label: table.label, expiresAt: expiresAt.toISOString(), digitalPayment };
   }
 
   /** Mesa de um código de acesso. `expired` diferencia vencido de inexistente (mensagem ao cliente). */
@@ -201,8 +199,10 @@ export class CardapioDigitalService {
     tableToken?: string;
     tableId?: string;
     tableNumber?: string;
+    /** Origem do cardapio-app (retorno do checkout quando o admin não fixou o endereço). */
+    returnUrl?: string;
     items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>;
-  }) {
+  }): Promise<ReturnType<CardapioDigitalService['getComanda']> | PaymentRequiredResponse> {
     // tableToken: código de ACESSO temporário (gerado na leitura do QR) — único caminho do app atual.
     // tableId: QR Code antigo (?mesa=<id>), aceito até os QR impressos serem trocados.
     // tableNumber: digitação manual legada (o app não oferece mais).
@@ -218,56 +218,50 @@ export class CardapioDigitalService {
       table = await this.prisma.table.findFirst({ where: { type: 'MESA' as any, number: Number(dto.tableNumber) } });
     }
 
-    // Validate items and snapshot prices
-    const enrichedItems: Array<{
-      id: string;
-      menuItemId: string;
-      quantity: number;
-      unitPrice: number;
-      notes: string | null;
-    }> = [];
+    const enrichedItems = await this.enrichItems(dto.items);
 
-    for (const it of dto.items) {
-      const { unitPrice } = await this.computeUnitPrice(it.menuItemId, it.selectedOptionIds);
-      enrichedItems.push({
+    // Pagamento digital: mesa configurada no admin → o pedido só vira comanda (e vai para a
+    // cozinha) depois que o pagamento for aprovado. Aqui só nasce o checkout.
+    if (await this.paymentSettings.requiresPayment(table)) {
+      return this.payments.start({
+        kind: 'NEW',
+        table,
+        customerName: dto.customerName ?? null,
+        items: enrichedItems,
+        returnUrl: dto.returnUrl,
+      });
+    }
+
+    const comandaId = uuidv7();
+    await this.writer.createComanda(this.prisma, {
+      comandaId,
+      table,
+      customerName: dto.customerName ?? null,
+      notes: !table ? `Mesa: ${dto.tableNumber ?? dto.tableId ?? '?'}` : null,
+      items: enrichedItems,
+    });
+    await this.writer.markTableOccupied(table?.id);
+    await this.writer.dispatchToKitchen(comandaId, enrichedItems.map((i) => i.id), 'created');
+    return this.getComanda(comandaId);
+  }
+
+  /** Valida itens/opções e congela o preço (sempre calculado aqui, nunca no cliente). */
+  private async enrichItems(
+    items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>,
+  ): Promise<EnrichedOrderItem[]> {
+    const out: EnrichedOrderItem[] = [];
+    for (const it of items) {
+      const { menuItem, unitPrice } = await this.computeUnitPrice(it.menuItemId, it.selectedOptionIds);
+      out.push({
         id: uuidv7(),
         menuItemId: it.menuItemId,
+        name: menuItem.name,
         quantity: it.qty ?? 1,
         unitPrice,
         notes: it.notes ?? null,
       });
     }
-
-    const comandaId = uuidv7();
-
-    await this.prisma.comanda.create({
-      data: {
-        id: comandaId,
-        tableId: table?.id ?? null,
-        customerName: dto.customerName ?? null,
-        notes: !table ? `Mesa: ${dto.tableNumber ?? dto.tableId ?? '?'}` : null,
-      },
-    });
-
-    await this.prisma.comandaItem.createMany({
-      data: enrichedItems.map((it) => ({
-        id: it.id,
-        comandaId,
-        menuItemId: it.menuItemId,
-        quantity: it.quantity,
-        unitPrice: it.unitPrice,
-        notes: it.notes,
-        status: 'PENDING' as any,
-      })),
-    });
-
-    if (table) {
-      await this.prisma.table.update({ where: { id: table.id }, data: { status: 'OCCUPIED' as any } });
-      await this.redis.invalidateTables();
-    }
-
-    await this.dispatchToKitchen(comandaId, enrichedItems.map((i) => i.id), 'created');
-    return this.getComanda(comandaId);
+    return out;
   }
 
   // ── GET /cardapio/comanda/:token ──────────────────────────────────────────
@@ -290,82 +284,31 @@ export class CardapioDigitalService {
 
   async addItems(
     token: string,
-    dto: { items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }> },
-  ) {
+    dto: { items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>; returnUrl?: string },
+  ): Promise<ReturnType<CardapioDigitalService['getComanda']> | PaymentRequiredResponse> {
     if (!UUID_RE.test(token ?? '')) throw new NotFoundException('Comanda não encontrada');
-    const comanda = await this.prisma.comanda.findUnique({ where: { id: token } });
+    const comanda = await this.prisma.comanda.findUnique({ where: { id: token }, include: { table: true } });
     if (!comanda) throw new NotFoundException(`Comanda ${token} não encontrada`);
     if (comanda.status !== 'OPEN' && comanda.status !== 'PREPARING') {
       throw new BadRequestException('Comanda não está aberta para receber novos itens');
     }
 
-    const toInsert: Array<{
-      id: string;
-      menuItemId: string;
-      quantity: number;
-      unitPrice: number;
-      notes: string | null;
-    }> = [];
+    const toInsert = await this.enrichItems(dto.items);
 
-    for (const it of dto.items) {
-      const { unitPrice } = await this.computeUnitPrice(it.menuItemId, it.selectedOptionIds);
-      toInsert.push({
-        id: uuidv7(),
-        menuItemId: it.menuItemId,
-        quantity: it.qty ?? 1,
-        unitPrice,
-        notes: it.notes ?? null,
+    if (await this.paymentSettings.requiresPayment(comanda.table)) {
+      return this.payments.start({
+        kind: 'ADD',
+        comandaId: token,
+        table: comanda.table,
+        customerName: comanda.customerName,
+        items: toInsert,
+        returnUrl: dto.returnUrl,
       });
     }
 
-    await this.prisma.comandaItem.createMany({
-      data: toInsert.map((it) => ({
-        id: it.id,
-        comandaId: token,
-        menuItemId: it.menuItemId,
-        quantity: it.quantity,
-        unitPrice: it.unitPrice,
-        notes: it.notes,
-        status: 'PENDING' as any,
-      })),
-    });
-
-    await this.dispatchToKitchen(token, toInsert.map((i) => i.id), 'updated');
+    await this.writer.insertItems(this.prisma, token, toInsert);
+    await this.writer.dispatchToKitchen(token, toInsert.map((i) => i.id), 'updated');
     return this.getComanda(token);
-  }
-
-  // ── Envio para produção ───────────────────────────────────────────────────
-
-  // Mesmo efeito de OrdersService.addItems para pedidos do PDV: imprime nas
-  // impressoras de produção (cozinha/bar/... conforme printCategories), marca
-  // os itens como SENT, passa a comanda para PREPARING e avisa os terminais
-  // via WebSocket. Falha de impressão não derruba o pedido do cliente.
-  private async dispatchToKitchen(comandaId: string, itemIds: string[], event: 'created' | 'updated') {
-    const comanda = await this.prisma.comanda.update({
-      where:   { id: comandaId },
-      data:    { status: 'PREPARING' as any },
-      include: { table: true, user: { select: { id: true, name: true } } },
-    });
-    const items = await this.prisma.comandaItem.findMany({
-      where:   { id: { in: itemIds } },
-      include: { menuItem: true },
-    });
-
-    this.printing.printOrderItems(comanda, items).catch((err) =>
-      this.logger.warn(`Falha ao imprimir pedido do cardápio digital (comanda ${comandaId}): ${err.message}`),
-    );
-    await this.prisma.comandaItem.updateMany({
-      where: { id: { in: itemIds } },
-      data:  { status: 'SENT' as any, sentAt: new Date() },
-    });
-
-    try {
-      const enriched = await this.orders.getComanda(comandaId);
-      if (event === 'created') this.wsPublisher.emitComandaCreated(enriched);
-      else this.wsPublisher.emitComandaUpdated(enriched);
-    } catch (err: any) {
-      this.logger.warn(`Falha ao notificar terminais (comanda ${comandaId}): ${err.message}`);
-    }
   }
 
   // ── Helper ────────────────────────────────────────────────────────────────

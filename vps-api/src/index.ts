@@ -9,6 +9,7 @@ import { startSyncInterval } from './sync';
 import { menuRoutes, menuImageRoutes } from './routes/menu';
 import { pedidosRoutes } from './routes/pedidos';
 import { internalRoutes } from './routes/internal';
+import { pagamentosRoutes, paymentWebhookRoutes } from './routes/pagamentos';
 
 async function bootstrap() {
   const app = Fastify({ logger: true });
@@ -55,6 +56,18 @@ async function bootstrap() {
     await publicScope.register(menuRoutes);
     await publicScope.register(pedidosRoutes);
   });
+
+  // Pagamento digital — limite próprio: o app consulta o status a cada poucos segundos
+  // ao voltar do checkout, sem competir com o limite de cardápio/pedidos.
+  await app.register(async (paymentScope) => {
+    paymentScope.addHook('onRoute', (routeOptions) => {
+      routeOptions.config = { ...(routeOptions.config ?? {}), rateLimit: { max: 60, timeWindow: '1 minute' } };
+    });
+    await paymentScope.register(pagamentosRoutes);
+  });
+
+  // Webhook dos provedores de pagamento — sem rate limit (o Stripe envia em rajadas/reenvios)
+  await app.register(paymentWebhookRoutes);
 
   // Fotos do cardápio — fora do rate limit (uma visita carrega dezenas de fotos)
   await app.register(menuImageRoutes);

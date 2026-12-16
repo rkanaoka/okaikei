@@ -56,6 +56,8 @@ export const menuApi = {
   create:  (d: any) => http.post('/menu', d),
   update:  (id: string, d: any) => http.put(`/menu/${id}`, d),
   remove:  (id: string)         => http.delete(`/menu/${id}`),
+  /** Planilha .xlsx com todos os pratos (inclusive indisponíveis), opções e categorias. */
+  exportXlsx: () => http.get('/menu/export', { responseType: 'blob', timeout: 60_000 }) as unknown as Promise<Blob>,
 
   categories: {
     list:   () => http.get('/menu/categories'),
@@ -251,6 +253,38 @@ export type DigitalMenuAdminData = {
 export const cardapioDigitalApi = {
   get:  () => http.get('/cardapio-digital/settings') as unknown as Promise<DigitalMenuAdminData>,
   save: (s: DigitalMenuSettings) => http.put('/cardapio-digital/settings', s) as unknown as Promise<DigitalMenuSettings>,
+};
+
+// ── Cardápio digital › Pagamento digital ───────────────────────────────────────
+export type TableTypeCode = 'MESA' | 'BALCAO' | 'MESA_EXTERNA';
+export type DigitalPaymentSettings = {
+  enabled: boolean;
+  provider: string;
+  tableTypes: TableTypeCode[];
+  tableIds: string[];
+  appUrl: string;
+  checkoutMinutes: number;
+  updatedAt: string | null;
+  stripe: {
+    secretKeyMasked: string; webhookSecretMasked: string;
+    secretKeyFromEnv: boolean; webhookSecretFromEnv: boolean;
+    mode: 'test' | 'live' | null;
+  };
+};
+export type DigitalPaymentSaveInput = Partial<Omit<DigitalPaymentSettings, 'stripe' | 'updatedAt'>> & {
+  /** '' / ausente = mantém; null = apaga */
+  stripe?: { secretKey?: string | null; webhookSecret?: string | null };
+};
+export type DigitalPaymentRow = {
+  id: string; provider: string; status: string; kind: 'NEW' | 'ADD'; amount: number;
+  customerName: string | null; table: string | null; comandaId: string | null;
+  providerPaymentId: string | null; failureReason: string | null; createdAt: string; paidAt: string | null;
+};
+export const digitalPaymentApi = {
+  get:     () => http.get('/cardapio-digital/pagamento') as unknown as Promise<{ settings: DigitalPaymentSettings; providers: { id: string; label: string }[] }>,
+  save:    (d: DigitalPaymentSaveInput) => http.put('/cardapio-digital/pagamento', d) as unknown as Promise<DigitalPaymentSettings>,
+  test:    (provider?: string) => http.post('/cardapio-digital/pagamento/testar', { provider }, { timeout: 30_000 }) as unknown as Promise<{ account: string; mode: 'test' | 'live' }>,
+  history: (limit = 50) => http.get('/cardapio-digital/pagamento/historico', { params: { limit } }) as unknown as Promise<DigitalPaymentRow[]>,
 };
 
 // ── Formas de Pagamento ─────────────────────────────────────────────────────────
@@ -549,7 +583,17 @@ export type FiscalDocument = {
 
 const SLOW = { timeout: 90_000 }; // emissão é síncrona na SEFAZ
 
+/** Resultado da busca de NCM/CFOP/CEST em Admin › Fiscal › Dados fiscais. */
+export type FiscalLookupItem = { codigo: string; descricao: string; temCest?: boolean; segmento?: string };
+export type NcmInfo = { codigo: string; existe: boolean; descricao: string | null; temCest: boolean; cests: FiscalLookupItem[] };
+
 export const fiscalApi = {
+  // Busca de códigos: NCM/CFOP pela API da Focus NFe; CEST pela tabela oficial (Conv. ICMS 142/18)
+  lookupNcm:  (q: string) => http.get('/fiscal/lookup/ncm', { params: { q } }) as unknown as Promise<{ items: FiscalLookupItem[]; total: number }>,
+  ncmInfo:    (codigo: string) => http.get(`/fiscal/lookup/ncm/${codigo}`) as unknown as Promise<NcmInfo>,
+  lookupCfop: (q: string) => http.get('/fiscal/lookup/cfop', { params: { q } }) as unknown as Promise<{ items: FiscalLookupItem[]; total: number }>,
+  lookupCest: (q: string, ncm?: string) =>
+    http.get('/fiscal/lookup/cest', { params: { q, ...(ncm ? { ncm } : {}) } }) as unknown as Promise<{ items: FiscalLookupItem[]; total: number }>,
   status:   () => http.get('/fiscal/status') as unknown as Promise<{ enabled: boolean }>,
   overview: () => http.get('/fiscal/settings') as unknown as Promise<FiscalOverview>,
   /** Valida o token do ambiente salvo junto à Focus NFe (não emite nada). */

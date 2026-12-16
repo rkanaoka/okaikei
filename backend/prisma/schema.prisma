@@ -906,3 +906,32 @@ model PdvMobileOperation {
   @@index([createdAt])
   @@map("pdv_mobile_operations")
 }
+
+// Pagamento digital do cardápio digital (Admin › Cardápio › Cardápio digital › Pagamento digital).
+// Mesas configuradas para pagamento antecipado: o pedido fica guardado aqui (itens com preço já
+// calculado no servidor) e SÓ vira comanda/vai para a cozinha quando o provedor (Stripe…) aprova.
+// status: PENDING → PROCESSING (claim atômico) → PAID | FAILED | CANCELED | EXPIRED
+model DigitalPayment {
+  id                String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  provider          String    @db.VarChar(20)            // 'stripe'
+  status            String    @default("PENDING") @db.VarChar(20)
+  kind              String    @db.VarChar(10)            // NEW (comanda nova) | ADD (itens numa comanda aberta)
+  comandaId         String?   @map("comanda_id") @db.Uuid // ADD: comanda alvo; NEW: preenchido ao aprovar
+  tableId           String?   @map("table_id") @db.Uuid
+  customerName      String?   @map("customer_name") @db.VarChar(100)
+  items             Json      // [{ menuItemId, name, quantity, unitPrice, notes }]
+  amount            Decimal   @db.Decimal(10, 2)
+  currency          String    @default("brl") @db.VarChar(3)
+  providerRef       String?   @unique @map("provider_ref") @db.VarChar(255)  // Stripe: Checkout Session id
+  providerPaymentId String?   @map("provider_payment_id") @db.VarChar(255)   // Stripe: PaymentIntent id
+  checkoutUrl       String?   @map("checkout_url")
+  failureReason     String?   @map("failure_reason") @db.VarChar(300)
+  expiresAt         DateTime  @map("expires_at")
+  paidAt            DateTime? @map("paid_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("digital_payments")
+}

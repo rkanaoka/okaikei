@@ -90,3 +90,31 @@ export interface MenuSettings {
   ratings: Record<string, { rating: number; reviews: number }> | null;
   favorites: boolean;
 }
+
+// ── Pagamento digital (Admin > Cardápio > Cardápio digital > Pagamento digital) ──
+// Mesas configuradas no admin: o pedido só vai para a cozinha depois do pagamento aprovado.
+// A API responde 202 com isto em vez da comanda.
+export interface PaymentRequired {
+  paymentRequired: true;
+  paymentId: string;
+  checkoutUrl: string;
+  amount: number;
+  expiresAt: string;
+  provider: string;
+}
+
+export type PaymentStatusCode = 'PENDING' | 'PAID' | 'FAILED' | 'CANCELED' | 'EXPIRED';
+
+export interface PaymentStatus {
+  id: string;
+  status: PaymentStatusCode;
+  kind: 'NEW' | 'ADD';
+  amount: number;
+  comandaToken: string | null;
+  checkoutUrl: string | null;
+  message: string;
+}
+
+export function isPaymentRequired(r: unknown): r is PaymentRequired {
+  return !!r && typeof r === 'object' && (r as PaymentRequired).paymentRequired === true;
+}

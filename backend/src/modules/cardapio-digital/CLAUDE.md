@@ -21,6 +21,27 @@ Implementado via `ApiKeyGuard` (NestJS Guard).
 | POST   | `/cardapio/pedido`             | Cria uma comanda a partir de um pedido da VPS  |
 | GET    | `/cardapio/comanda/:token`     | Status da comanda pelo UUID (token = ID)       |
 | POST   | `/cardapio/comanda/:token/items` | Adiciona itens a uma comanda existente        |
+| GET    | `/cardapio/pagamentos/:id`     | Estado do pagamento digital (relê no provedor se pendente) |
+| POST   | `/cardapio/pagamentos/:id/cancelar` | Cliente desistiu do checkout              |
+| POST   | `/cardapio/pagamentos/webhook/:provider` | Webhook do provedor repassado pela VPS `{ payload (corpo bruto), signature }` |
+
+## Pagamento digital (Admin > Cardápio > Cardápio digital > aba "Pagamento digital")
+Mesas configuradas pagam pelo celular ANTES do pedido ir para a cozinha/bar.
+- Config: SystemConfig `cardapio_pagamento_digital` (`DigitalPaymentSettingsService`): ativo, integração (`stripe`),
+  tipos de mesa (`MESA`/`BALCAO`/`MESA_EXTERNA`) + mesas avulsas, endereço do app, minutos para pagar (30–1440),
+  chaves do Stripe (mascaradas no admin; `STRIPE_SECRET_KEY`/`STRIPE_WEBHOOK_SECRET` no .env têm prioridade).
+  Admin: `GET/PUT /cardapio-digital/pagamento`, `POST /cardapio-digital/pagamento/testar`, `GET /cardapio-digital/pagamento/historico`.
+- Fluxo: `POST /cardapio/pedido` (ou `/comanda/:token/items`) de mesa coberta → **202** `{ paymentRequired, paymentId, checkoutUrl }`.
+  Os itens (preço calculado aqui) ficam em `digital_payments` (status PENDING); nada é criado na comanda.
+  O app redireciona ao Stripe Checkout; volta em `/?pagamento=<id>` (ou `&cancelado=1`) e consulta `GET /cardapio/pagamentos/:id`.
+- Aprovação (webhook OU consulta do app, o que vier primeiro): relê a sessão no Stripe (fonte da verdade), confere o valor,
+  claim atômico PENDING→PROCESSING, e numa transação cria comanda/itens + `Payment` (forma `STRIPE`, criada automaticamente)
+  + marca PAID; depois imprime/envia à produção (`CardapioOrderWriterService.dispatchToKitchen`). Itens extras numa comanda
+  que foi fechada durante o pagamento → abre comanda nova (já está pago).
+- Recusado/expirado/cancelado → FAILED/EXPIRED/CANCELED; o app avisa que o pedido NÃO foi enviado (carrinho preservado).
+- Nova integração: implementar `DigitalPaymentProvider` (`application/contracts/digital-payment-provider.port.ts`) em
+  `infrastructure/payment-providers/` e incluir no factory `DIGITAL_PAYMENT_PROVIDERS` do módulo.
+- Taxa de serviço/descontos de fechamento NÃO entram no pagamento online (só os itens); o restante fica para o caixa.
 
 ## Vitrine do app (Admin > Cardápio > Cardápio digital)
 `CardapioDigitalSettingsService` guarda boas-vindas, ofertas, destaques ("mais pedidos"),
@@ -63,6 +84,11 @@ modules/cardapio-digital/
   application/use-cases/
     cardapio-digital.service.ts              # Cardápio, pedidos e comandas (endpoints da VPS)
     cardapio-digital-settings.service.ts     # Vitrine do app (boas-vindas, ofertas, destaques...)
+    cardapio-order-writer.service.ts         # Grava comanda/itens e envia à produção (pedido direto e pago)
+    digital-payment-settings.service.ts      # Config do pagamento digital (mesas, integração, chaves)
+    digital-payment.service.ts               # Checkout, consulta, webhook, aprovação → cozinha
+  application/contracts/digital-payment-provider.port.ts  # Contrato das integrações de pagamento
+  infrastructure/payment-providers/stripe-payment.provider.ts  # Stripe Checkout Sessions
   cardapio-digital.module.ts                 # Módulo NestJS
   CLAUDE.md                                  # Este arquivo
 

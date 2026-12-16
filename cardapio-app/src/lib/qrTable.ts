@@ -26,6 +26,8 @@ export interface QrTable {
   tableId?: string;
   /** Rótulo exibido ("Mesa 5"). */
   label: string;
+  /** Mesa exige pagamento digital antes de enviar o pedido (informativo; o servidor decide). */
+  digitalPayment?: boolean;
   /** QR inexistente/trocado (resposta 404 do backend). */
   invalid?: boolean;
   savedAt: number;

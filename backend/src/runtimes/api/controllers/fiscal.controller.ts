@@ -6,6 +6,7 @@ import { FiscalItemsService } from '@/modules/fiscal/application/use-cases/fisca
 import { FiscalAuditService } from '@/modules/fiscal/application/use-cases/fiscal-audit.service';
 import { FiscalTemplatesService } from '@/modules/fiscal/application/use-cases/fiscal-templates.service';
 import { NfceService } from '@/modules/fiscal/application/use-cases/nfce.service';
+import { FiscalLookupService } from '@/modules/fiscal/application/use-cases/fiscal-lookup.service';
 
 // Quem fez a ação, para a auditoria. As rotas do Caixa (LAN, sem login — como o restante do Caixa) aparecem como 'caixa'.
 const actorOf = (req: any) => (req?.user?.sub ? `user:${req.user.sub}` : 'caixa');
@@ -28,6 +29,7 @@ export class FiscalController {
     private readonly templates: FiscalTemplatesService,
     private readonly audit: FiscalAuditService,
     private readonly nfce: NfceService,
+    private readonly lookup: FiscalLookupService,
   ) {}
 
   // ── Estado (o frontend decide se mostra os botões fiscais) ──
@@ -80,6 +82,33 @@ export class FiscalController {
   @FiscalAdmin()
   updateItem(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.items.update(id, body, actorOf(req));
+  }
+
+  // ── Busca de códigos (Dados fiscais) ─────────────────────────────────────
+  // NCM e CFOP: API da Focus NFe (/v2/ncms, /v2/cfops). CEST: tabela oficial embutida (Conv. ICMS 142/18).
+  @FiscalAdmin()
+  @Get('lookup/ncm')
+  searchNcm(@Query('q') q: string, @Query('offset') offset?: string) {
+    return this.lookup.searchNcm(q, Number(offset) || 0);
+  }
+
+  /** NCM exato: existe? descrição e CESTs vinculados (sem CEST → cadastro não exige CEST). */
+  @FiscalAdmin()
+  @Get('lookup/ncm/:codigo')
+  ncm(@Param('codigo') codigo: string) {
+    return this.lookup.ncm(codigo);
+  }
+
+  @FiscalAdmin()
+  @Get('lookup/cfop')
+  searchCfop(@Query('q') q: string, @Query('offset') offset?: string) {
+    return this.lookup.searchCfop(q, Number(offset) || 0);
+  }
+
+  @FiscalAdmin()
+  @Get('lookup/cest')
+  searchCest(@Query('q') q: string, @Query('ncm') ncm?: string) {
+    return this.lookup.searchCest(q, ncm);
   }
 
   // ── Modelos fiscais (grupos de produtos) ─────────────────────────────────

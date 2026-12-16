@@ -95,3 +95,14 @@ seguem o modelo do restante do Caixa (LAN, sem login).
 - Inutilizar `POST /nfce/inutilizacao` (`cnpj, serie, numero_inicial, numero_final, justificativa`) · E-mail `POST /nfce/{ref}/email`
 - Campos do item: https://campos.focusnfe.com.br/nfe/ItemNotaFiscalXML.html (a página específica de NFC-e retorna 403 para
   acesso automatizado; os nomes de item da NFC-e coincidem com os da NF-e — **validar em homologação**).
+
+## Busca de NCM / CFOP / CEST (Admin › Fiscal › Dados fiscais)
+- NCM e CFOP: API da Focus NFe (`GET /v2/ncms`, `/v2/ncms/{codigo}`, `/v2/cfops`; até 50 por página, `X-Total-Count`),
+  com o token do ambiente configurado. `FiscalLookupService` guarda em memória por 12h.
+- CEST: a Focus **não tem** API de CEST → tabela oficial embutida (`domain/value-objects/cest-table.data.ts`, Convênio
+  ICMS 142/2018, redação vigente, sem revogados), gerada por `scripts/gerar-tabela-cest.py` (rodar de novo quando o
+  convênio mudar). NCM da tabela são prefixos (posição/subposição/item).
+- Rotas (`@FiscalAdmin`): `GET /fiscal/lookup/ncm?q=`, `/fiscal/lookup/ncm/:codigo` (descrição + CESTs vinculados),
+  `/fiscal/lookup/cfop?q=`, `/fiscal/lookup/cest?q=&ncm=`.
+- Validação (`findIssues`): **NCM sem CEST vinculado não exige CEST** (cadastro completo com CEST vazio). Com CEST
+  vinculado: CST de ST (10/30/70/201-203) sem CEST → erro; 60/500 → alerta. CEST que não existe ou não pertence ao NCM → alerta.

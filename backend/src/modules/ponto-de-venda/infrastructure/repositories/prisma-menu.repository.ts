@@ -72,6 +72,17 @@ export class PrismaMenuRepository implements MenuRepositoryPort {
     return this.prisma.menuItem.update({ where: { id }, data: { available: false } });
   }
 
+  async findAllItemsForExport() {
+    return this.prisma.menuItem.findMany({
+      include: {
+        menuCategory: true,
+        optionGroups: { select: { id: true, name: true } },
+        fiscalTemplate: { select: { name: true } },
+      },
+      orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { name: 'asc' }],
+    });
+  }
+
   async findAllCategories() {
     return this.prisma.menuCategory.findMany({ orderBy: { sortOrder: 'asc' } });
   }

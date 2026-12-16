@@ -52,7 +52,10 @@ export class FocusNfeClient implements FocusNfePort {
       const res = await built.http.request({ method, url, params: opts.params, data: opts.body });
       const data = this.parse(res.data);
       const status = res.status;
-      if (status >= 200 && status < 300) return { ok: true, kind: 'none', httpStatus: status, data };
+      const totalHeader = Number(res.headers?.['x-total-count']);
+      if (status >= 200 && status < 300) {
+        return { ok: true, kind: 'none', httpStatus: status, data, ...(Number.isFinite(totalHeader) ? { total: totalHeader } : {}) };
+      }
       return this.fromHttpError(status, data);
     } catch (err) {
       return this.fromException(err as AxiosError);
@@ -117,6 +120,19 @@ export class FocusNfeClient implements FocusNfePort {
   }
 
   /** Os caminhos devolvidos (XML/DANFE) são relativos ao host da Focus. */
+  // ── Tabelas auxiliares (busca no admin) ───────────────────────────────────
+  consultarNcms(params: { codigo?: string; descricao?: string; offset?: number }) {
+    return this.call('get', '/ncms', { params });
+  }
+
+  consultarNcm(codigo: string) {
+    return this.call('get', `/ncms/${encodeURIComponent(codigo)}`);
+  }
+
+  consultarCfops(params: { codigo?: string; descricao?: string; offset?: number }) {
+    return this.call('get', '/cfops', { params });
+  }
+
   async absoluteUrl(path?: string | null): Promise<string | null> {
     if (!path) return null;
     if (/^https?:\/\//i.test(path)) return path;

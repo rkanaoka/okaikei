@@ -23,6 +23,8 @@ export interface MenuRepositoryPort {
 
   // Categorias
   findAllCategories(): Promise<any[]>;
+  /** Todos os itens (inclusive indisponíveis) com categoria, grupos de opções e modelo fiscal — exportação. */
+  findAllItemsForExport(): Promise<any[]>;
   findCategoryById(id: string): Promise<any | null>;
   createCategory(data: { id: string; name: string; sortOrder?: number }): Promise<any>;
   updateCategory(id: string, data: Partial<{ name: string; sortOrder: number }>): Promise<any>;

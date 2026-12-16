@@ -32,6 +32,15 @@ da VPS mostra "backend local recusou a chave". 503 "Could not reach local backen
 | POST   | `/api/pedidos`              | Cria pedido; body: `{ customerName, tableToken (código de acesso), items }` (`tableId`/`tableNumber` legados) |
 | GET    | `/api/pedidos/:token`       | Status da comanda                                    |
 | POST   | `/api/pedidos/:token/items` | Adiciona itens a uma comanda existente               |
+| GET    | `/api/pagamentos/:id`       | Estado do pagamento digital (limite próprio: 60/min) |
+| POST   | `/api/pagamentos/:id/cancelar` | Cliente desistiu do checkout (60/min)             |
+| POST   | `/api/pagamentos/webhook/:provider` | Webhook do Stripe — **sem** rate limit; corpo lido BRUTO e repassado ao restaurante, que valida a assinatura |
+
+`POST /api/pedidos` e `/items` respondem **202** `{ paymentRequired, paymentId, checkoutUrl }` quando a mesa exige
+pagamento digital (Admin › Cardápio digital › Pagamento digital); o pedido só vai à cozinha após aprovação.
+Webhook no Stripe: `https://<domínio do cardápio>/api/pagamentos/webhook/stripe` (eventos `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`).
+Restaurante fora do ar → 503 → o Stripe reenvia por até 3 dias.
 
 ## Endpoints privados (header `x-cache-key: LOCAL_API_KEY`)
 
@@ -80,6 +89,7 @@ vps-api/
     routes/
       menu.ts          # GET /api/menu (ETag), /api/menu/categories, /api/menu/images/:id
       pedidos.ts       # POST/GET /api/pedidos, POST /api/pedidos/:token/items
+      pagamentos.ts    # GET/POST /api/pagamentos/* + webhook dos provedores (corpo bruto)
       internal.ts      # POST /internal/cache/refresh
     index.ts           # Bootstrap Fastify + registro de plugins + listen
   Dockerfile           # Multi-stage build Node 20 Alpine

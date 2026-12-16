@@ -12,7 +12,8 @@ montado pelo shell `Admin.tsx` via roteamento interno (sidebar).
 | `Cardapio.tsx`           | CRUD de itens do cardápio                         |
 | `Categorias.tsx`         | Gestão de categorias                              |
 | `CardapioOpcoes.tsx`     | Grupos de opções (adicionais)                     |
-| `CardapioDigital.tsx`    | Vitrine do cardapio-app (boas-vindas, ofertas, destaques, avaliações, favoritos) |
+| `CardapioDigital.tsx`    | Cardapio-app: abas "Vitrine" (boas-vindas, ofertas, destaques, avaliações, favoritos) e "Pagamento digital" |
+| `CardapioDigitalPagamento.tsx` | Aba "Pagamento digital": mesas que pagam antes de enviar, integração (Stripe), chaves, webhook, histórico |
 | `FormasPagamento.tsx`    | Cadastro/edição de formas de pagamento            |
 | `AcertoGarcons.tsx`      | Gorjetas compulsórias do dia                      |
 | `FrentesCaixa.tsx`       | Frentes de caixa abertas                          |
@@ -28,6 +29,7 @@ montado pelo shell `Admin.tsx` via roteamento interno (sidebar).
 | `Impressoras.tsx`        | IP/porta das impressoras térmicas (caixa, cozinha, bar) + imprimir teste |
 | `FiscalConfig.tsx`       | Fiscal: ativar módulo, ambiente, emitente, pagamentos |
 | `FiscalModelos.tsx`      | Fiscal: modelos de dados fiscais por grupo de produtos (impostos, CFOPs, CEST, NCM) |
+| `FiscalCodeInput.tsx`    | Campo NCM/CFOP/CEST com busca enquanto digita (Focus NFe / tabela CEST oficial) |
 | `fiscalOptions.ts`       | Listas de códigos fiscais (CST/CSOSN, origem, modalidades) |
 | `FiscalItens.tsx`        | Fiscal: classificação dos produtos (modelo ou manual, aplicação em lote) + alertas |
 | `FiscalNotas.tsx`        | Fiscal: notas emitidas, cancelar, inutilizar, e-mail |
