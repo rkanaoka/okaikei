@@ -48,7 +48,7 @@ export class CardapioDigitalService {
         where: { available: true },
         select: {
           id: true, name: true, description: true, price: true, category: true, categoryId: true,
-          available: true, sortOrder: true, optionGroupOrder: true, updatedAt: true,
+          available: true, sortOrder: true, optionGroupOrder: true, updatedAt: true, chargeServiceFee: true,
           ...OPTION_GROUPS_INCLUDE,
         },
         orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
@@ -90,6 +90,8 @@ export class CardapioDigitalService {
         categoryId: item.categoryId ?? null,
         available: item.available,
         sortOrder: item.sortOrder,
+        // false = não entra na base da taxa de serviço (o app calcula a taxa sugerida no carrinho)
+        chargeServiceFee: item.chargeServiceFee !== false,
         imageUrl: photoUrl(item.id),
         optionGroups: orderGroups(item.optionGroups as any[], item.optionGroupOrder).map((g: any) => ({
           id: g.id,
@@ -174,7 +176,9 @@ export class CardapioDigitalService {
 
     // digitalPayment: só para o app rotular o botão ("Pagar e enviar"); quem decide é o pedido
     const digitalPayment = await this.paymentSettings.requiresPayment(table);
-    return { code, label: table.label, expiresAt: expiresAt.toISOString(), digitalPayment };
+    // Taxa de serviço sugerida no pagamento online (o cliente pode desmarcar); null = sem taxa
+    const serviceFeePercent = digitalPayment ? await this.paymentSettings.serviceFeePercent() : null;
+    return { code, label: table.label, expiresAt: expiresAt.toISOString(), digitalPayment, serviceFeePercent };
   }
 
   /** Mesa de um código de acesso. `expired` diferencia vencido de inexistente (mensagem ao cliente). */
@@ -201,6 +205,8 @@ export class CardapioDigitalService {
     tableNumber?: string;
     /** Origem do cardapio-app (retorno do checkout quando o admin não fixou o endereço). */
     returnUrl?: string;
+    /** Pagamento digital: true = cliente manteve a taxa sugerida; false = desmarcou; ausente = não foi exibida. */
+    serviceFee?: boolean;
     items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>;
   }): Promise<ReturnType<CardapioDigitalService['getComanda']> | PaymentRequiredResponse> {
     // tableToken: código de ACESSO temporário (gerado na leitura do QR) — único caminho do app atual.
@@ -229,6 +235,7 @@ export class CardapioDigitalService {
         customerName: dto.customerName ?? null,
         items: enrichedItems,
         returnUrl: dto.returnUrl,
+        serviceFee: dto.serviceFee,
       });
     }
 
@@ -259,6 +266,7 @@ export class CardapioDigitalService {
         quantity: it.qty ?? 1,
         unitPrice,
         notes: it.notes ?? null,
+        chargeServiceFee: menuItem.chargeServiceFee !== false,
       });
     }
     return out;
@@ -284,7 +292,7 @@ export class CardapioDigitalService {
 
   async addItems(
     token: string,
-    dto: { items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>; returnUrl?: string },
+    dto: { items: Array<{ menuItemId: string; qty: number; notes?: string; selectedOptionIds?: string[] }>; returnUrl?: string; serviceFee?: boolean },
   ): Promise<ReturnType<CardapioDigitalService['getComanda']> | PaymentRequiredResponse> {
     if (!UUID_RE.test(token ?? '')) throw new NotFoundException('Comanda não encontrada');
     const comanda = await this.prisma.comanda.findUnique({ where: { id: token }, include: { table: true } });
@@ -303,6 +311,7 @@ export class CardapioDigitalService {
         customerName: comanda.customerName,
         items: toInsert,
         returnUrl: dto.returnUrl,
+        serviceFee: dto.serviceFee,
       });
     }
 

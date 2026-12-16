@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { uuidv7 } from 'uuidv7';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
 import {
@@ -25,9 +26,35 @@ export interface PaymentRequiredResponse {
   paymentRequired: true;
   paymentId: string;
   checkoutUrl: string;
+  /** Total cobrado (itens + taxa de serviço). */
   amount: number;
+  subtotal: number;
+  serviceFee: number;
+  /** % da taxa sugerida; null = taxa desligada no admin. */
+  serviceFeePercent: number | null;
   expiresAt: string;
   provider: string;
+}
+
+/** Comanda paga online com taxa → gorjeta em valor fixo (somando o que já foi pago antes). */
+async function applyPaidServiceFee(
+  tx: Prisma.TransactionClient,
+  comandaId: string,
+  fee: number,
+) {
+  const c = await tx.comanda.findUnique({ where: { id: comandaId }, select: { surchargeType: true, surchargeValue: true } });
+  if (!c) return;
+  // Percentual definido pelo operador: não mexe (o caixa decide)
+  if (c.surchargeType && c.surchargeType !== 'fixed') return;
+  const current = c.surchargeType === 'fixed' ? Number(c.surchargeValue ?? 0) : 0;
+  await tx.comanda.update({
+    where: { id: comandaId },
+    data: { surchargeType: 'fixed', surchargeValue: Math.round((current + fee) * 100) / 100 },
+  });
+}
+
+function fmtPercent(p: number): string {
+  return `${String(Math.round(p * 100) / 100).replace('.', ',')}%`;
 }
 
 const FINAL_MESSAGES: Record<Exclude<PublicPaymentStatus, 'PENDING' | 'PAID'>, string> = {
@@ -74,13 +101,30 @@ export class DigitalPaymentService {
     customerName: string | null;
     items: EnrichedOrderItem[];
     returnUrl?: string;
+    /**
+     * Escolha do cliente sobre a taxa sugerida: true = manteve, false = desmarcou,
+     * undefined = o app não exibiu a taxa (versão antiga/config desatualizada) → não cobra.
+     * A taxa só é cobrada com `true`, ou seja, nunca sem o cliente ter visto.
+     */
+    serviceFee?: boolean;
   }): Promise<PaymentRequiredResponse> {
     const s = await this.settings.getEffective();
     const provider = this.provider(s.provider);
 
     const baseUrl = this.resolveReturnUrl(s.appUrl, d.returnUrl);
-    const totalCents = d.items.reduce((sum, i) => sum + Math.round(i.unitPrice * 100) * i.quantity, 0);
-    if (totalCents < 100) {
+    const itemsCents = d.items.reduce((sum, i) => sum + Math.round(i.unitPrice * 100) * i.quantity, 0);
+    // Taxa de serviço sugerida (admin) — base = itens com chargeServiceFee, como no caixa.
+    // serviceFeePercent fica gravado mesmo quando o cliente desmarca: assim a comanda sabe que
+    // a taxa foi oferecida e recusada (e o caixa não cobra de novo).
+    const serviceFeePercent = d.serviceFee === undefined ? null : await this.settings.serviceFeePercent();
+    const feeBaseCents = d.items
+      .filter((i) => i.chargeServiceFee !== false)
+      .reduce((sum, i) => sum + Math.round(i.unitPrice * 100) * i.quantity, 0);
+    const feeCents = serviceFeePercent != null && d.serviceFee === true
+      ? Math.round(feeBaseCents * serviceFeePercent / 100)
+      : 0;
+    const totalCents = itemsCents + feeCents;
+    if (itemsCents < 100) {
       // Mínimo do Stripe para BRL é R$ 0,50; abaixo de R$ 1 nem vale cobrar online
       throw new BadRequestException('Valor mínimo para pagamento online: R$ 1,00. Chame o atendente.');
     }
@@ -97,21 +141,27 @@ export class DigitalPaymentService {
         customerName: d.customerName,
         items: d.items as any,
         amount: totalCents / 100,
+        serviceFee: feeCents / 100,
+        serviceFeePercent,
         currency: 'brl',
         expiresAt,
       },
     });
 
     try {
+      const lines = d.items.map((i) => ({
+        name: i.notes ? `${i.name ?? 'Item'} (${i.notes})` : (i.name ?? 'Item'),
+        quantity: i.quantity,
+        unitAmountCents: Math.round(i.unitPrice * 100),
+      }));
+      if (feeCents > 0) {
+        lines.push({ name: `Taxa de serviço (${fmtPercent(serviceFeePercent!)}) — opcional`, quantity: 1, unitAmountCents: feeCents });
+      }
       const checkout = await provider.createCheckout({
         paymentId: id,
         currency: 'brl',
         totalCents,
-        lines: d.items.map((i) => ({
-          name: i.notes ? `${i.name ?? 'Item'} (${i.notes})` : (i.name ?? 'Item'),
-          quantity: i.quantity,
-          unitAmountCents: Math.round(i.unitPrice * 100),
-        })),
+        lines,
         successUrl: `${baseUrl}/?pagamento=${id}`,
         cancelUrl: `${baseUrl}/?pagamento=${id}&cancelado=1`,
         expiresAt,
@@ -126,6 +176,9 @@ export class DigitalPaymentService {
         paymentId: id,
         checkoutUrl: checkout.checkoutUrl,
         amount: totalCents / 100,
+        subtotal: itemsCents / 100,
+        serviceFee: feeCents / 100,
+        serviceFeePercent,
         expiresAt: expiresAt.toISOString(),
         provider: provider.id,
       };
@@ -291,6 +344,11 @@ export class DigitalPaymentService {
         } else {
           await this.writer.insertItems(tx, finalComandaId, items);
         }
+        // Taxa oferecida no pagamento online → registra na comanda o que o cliente pagou de
+        // taxa (0 se desmarcou), para o caixa não cobrar de novo e o acerto dos garçons bater
+        if (record.serviceFeePercent != null) {
+          await applyPaidServiceFee(tx, finalComandaId, Number(record.serviceFee));
+        }
         await tx.payment.create({
           data: {
             comandaId: finalComandaId,
@@ -329,6 +387,8 @@ export class DigitalPaymentService {
       status,
       kind: r.kind,
       amount: Number(r.amount),
+      serviceFee: Number(r.serviceFee),
+      serviceFeePercent: r.serviceFeePercent != null ? Number(r.serviceFeePercent) : null,
       comandaToken: status === 'PAID' ? r.comandaId : null,
       checkoutUrl: status === 'PENDING' && r.expiresAt.getTime() > Date.now() ? r.checkoutUrl : null,
       message: status === 'PAID'
@@ -354,6 +414,7 @@ export class DigitalPaymentService {
       status: r.status,
       kind: r.kind,
       amount: Number(r.amount),
+      serviceFee: Number(r.serviceFee),
       customerName: r.customerName,
       table: r.tableId ? labelById.get(r.tableId) ?? null : null,
       comandaId: r.comandaId,

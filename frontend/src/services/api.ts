@@ -264,6 +264,8 @@ export type DigitalPaymentSettings = {
   tableIds: string[];
   appUrl: string;
   checkoutMinutes: number;
+  /** Taxa de serviço sugerida no pagamento online (o cliente pode desmarcar). */
+  serviceFee: { enabled: boolean; percent: number };
   updatedAt: string | null;
   stripe: {
     secretKeyMasked: string; webhookSecretMasked: string;
@@ -276,7 +278,7 @@ export type DigitalPaymentSaveInput = Partial<Omit<DigitalPaymentSettings, 'stri
   stripe?: { secretKey?: string | null; webhookSecret?: string | null };
 };
 export type DigitalPaymentRow = {
-  id: string; provider: string; status: string; kind: 'NEW' | 'ADD'; amount: number;
+  id: string; provider: string; status: string; kind: 'NEW' | 'ADD'; amount: number; serviceFee: number;
   customerName: string | null; table: string | null; comandaId: string | null;
   providerPaymentId: string | null; failureReason: string | null; createdAt: string; paidAt: string | null;
 };

@@ -13,10 +13,19 @@ export const menuApi = {
 export const mesaApi = {
   /** Troca o código do QR da mesa por um código de acesso temporário. 404 = QR desatualizado. */
   // digitalPayment: mesa exige pagamento online antes de enviar o pedido (só para rotular botões)
-  createAccess(qrToken: string): Promise<{ code: string; label: string; expiresAt: string; digitalPayment?: boolean }> {
-    return http.post<{ code: string; label: string; expiresAt: string; digitalPayment?: boolean }>('/mesa/acesso', { qrToken }).then((r) => r.data);
+  createAccess(qrToken: string): Promise<MesaAccess> {
+    return http.post<MesaAccess>('/mesa/acesso', { qrToken }).then((r) => r.data);
   },
 };
+
+export interface MesaAccess {
+  code: string;
+  label: string;
+  expiresAt: string;
+  digitalPayment?: boolean;
+  /** % da taxa de serviço sugerida no pagamento online; null = sem taxa. */
+  serviceFeePercent?: number | null;
+}
 
 export const pedidosApi = {
   create(d: {
@@ -28,6 +37,8 @@ export const pedidosApi = {
     tableId?: string;
     tableNumber?: string;
     items: { menuItemId: string; quantity: number; notes?: string; selectedOptionIds?: string[] }[];
+    /** Pagamento digital: escolha do cliente sobre a taxa sugerida (ausente = taxa não exibida). */
+    serviceFee?: boolean;
   }): Promise<Comanda | PaymentRequired> {
     // A API (vps-api/backend) espera "qty", não "quantity" — só a camada de API
     // traduz; o resto do app usa "quantity" internamente.
@@ -38,6 +49,7 @@ export const pedidosApi = {
       tableNumber: d.tableToken || d.tableId ? undefined : d.tableNumber,
       // Retorno do checkout do pagamento digital (o backend usa se o admin não fixou o endereço)
       returnUrl: window.location.origin,
+      serviceFee: d.serviceFee,
       items: d.items.map((i) => ({
         menuItemId: i.menuItemId,
         qty: i.quantity,
@@ -53,7 +65,7 @@ export const pedidosApi = {
     return http.get<Comanda>(`/pedidos/${token}`).then((r) => r.data);
   },
 
-  addItems(token: string, items: CartItem[]): Promise<Comanda | PaymentRequired> {
+  addItems(token: string, items: CartItem[], serviceFee?: boolean): Promise<Comanda | PaymentRequired> {
     const payload = items.map((i) => ({
       menuItemId: i.menuItemId,
       qty: i.quantity,
@@ -61,7 +73,7 @@ export const pedidosApi = {
       selectedOptionIds: i.selectedOptionIds,
     }));
     return http
-      .post<Comanda | PaymentRequired>(`/pedidos/${token}/items`, { items: payload, returnUrl: window.location.origin })
+      .post<Comanda | PaymentRequired>(`/pedidos/${token}/items`, { items: payload, returnUrl: window.location.origin, serviceFee })
       .then((r) => r.data);
   },
 };

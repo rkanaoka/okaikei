@@ -29,6 +29,8 @@ export interface MenuItem {
   available: boolean;
   sortOrder: number;
   optionGroups?: OptionGroup[];
+  /** false = item fora da base da taxa de serviço. */
+  chargeServiceFee?: boolean;
 }
 
 export interface CartItem {
@@ -98,7 +100,11 @@ export interface PaymentRequired {
   paymentRequired: true;
   paymentId: string;
   checkoutUrl: string;
+  /** Total cobrado (itens + taxa de serviço). */
   amount: number;
+  subtotal?: number;
+  serviceFee?: number;
+  serviceFeePercent?: number | null;
   expiresAt: string;
   provider: string;
 }
@@ -110,6 +116,8 @@ export interface PaymentStatus {
   status: PaymentStatusCode;
   kind: 'NEW' | 'ADD';
   amount: number;
+  serviceFee?: number;
+  serviceFeePercent?: number | null;
   comandaToken: string | null;
   checkoutUrl: string | null;
   message: string;

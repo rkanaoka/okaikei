@@ -14,6 +14,7 @@ import { isPaymentRequired, type PaymentRequired, type PaymentStatus } from './l
 import { getPendingPayment, savePendingPayment, clearPendingPayment, type PendingPayment } from './lib/pendingPayment';
 import { getSession, setSession, clearSession, isComandaOpen } from './lib/session';
 import { mesaApi, pedidosApi } from './lib/api';
+import { computeServiceFee, type ServiceFeeView } from './lib/serviceFee';
 import { getQrTable, isQrTableUsable, isQrTableExpired, updateQrTable, QrTable } from './lib/qrTable';
 
 const WELCOME_KEY = 'bdg_welcome_seen';
@@ -59,8 +60,12 @@ function Shell() {
     const qr = qrTable?.pendingQr;
     if (!qr) return;
     mesaApi.createAccess(qr)
-      .then(({ code, label, expiresAt, digitalPayment }) =>
-        setQrTable(updateQrTable({ pendingQr: undefined, code, label, expiresAt, digitalPayment: !!digitalPayment, invalid: false })))
+      .then(({ code, label, expiresAt, digitalPayment, serviceFeePercent }) =>
+        setQrTable(updateQrTable({
+          pendingQr: undefined, code, label, expiresAt, invalid: false,
+          digitalPayment: !!digitalPayment,
+          serviceFeePercent: digitalPayment && serviceFeePercent ? serviceFeePercent : null,
+        })))
       .catch((err) => {
         if (err?.response?.status === 404) setQrTable(updateQrTable({ pendingQr: undefined, invalid: true }));
       });
@@ -73,6 +78,22 @@ function Shell() {
     const t = window.setInterval(() => setTick((n) => n + 1), 60_000);
     return () => window.clearInterval(t);
   }, [qrTable?.expiresAt]);
+
+  // Taxa de serviço sugerida (só mesa com pagamento digital e taxa ligada no admin).
+  // Vem marcada; o cliente pode desmarcar no carrinho. Só é cobrada se ele a viu marcada.
+  const [serviceFeeChecked, setServiceFeeChecked] = useState(true);
+  const feePercent = qrTable?.digitalPayment && qrTable.serviceFeePercent ? qrTable.serviceFeePercent : null;
+  const serviceFee: ServiceFeeView | undefined = feePercent
+    ? {
+        percent: feePercent,
+        amount: computeServiceFee(cart.items, menu.items, feePercent),
+        checked: serviceFeeChecked,
+        onToggle: setServiceFeeChecked,
+      }
+    : undefined;
+  /** O que vai no pedido: ausente quando a taxa não foi exibida (o restaurante não cobra). */
+  const serviceFeeChoice = serviceFee ? serviceFee.checked : undefined;
+  const orderTotal = cart.total + (serviceFee?.checked ? serviceFee.amount : 0);
 
   // Pagamento digital em andamento (voltou do checkout, ou reabriu o app no meio do pagamento)
   const [pendingPayment, setPendingPayment] = useState<PendingPayment | null>(getPendingPayment);
@@ -111,7 +132,7 @@ function Shell() {
     }));
     let result;
     try {
-      result = await pedidosApi.create({ customerName, tableToken: qrTable.code, tableId: qrTable.tableId, items: payload });
+      result = await pedidosApi.create({ customerName, tableToken: qrTable.code, tableId: qrTable.tableId, items: payload, serviceFee: serviceFeeChoice });
     } catch (err: any) {
       const msg: string | undefined = err?.response?.data?.message;
       // Venceu no servidor (relógio do aparelho adiantado/atrasado): passa a pedir nova leitura do QR
@@ -137,7 +158,7 @@ function Shell() {
     if (!s) return;
     let result;
     try {
-      result = await pedidosApi.addItems(s.token, cart.items);
+      result = await pedidosApi.addItems(s.token, cart.items, serviceFeeChoice);
     } catch (err: any) {
       const status = err?.response?.status;
       const msg: string = err?.response?.data?.message ?? '';
@@ -187,6 +208,7 @@ function Shell() {
         }}
         onAddToExisting={handleAddToExisting}
         payFirst={!!qrTable?.digitalPayment}
+        serviceFee={serviceFee}
       />
 
       {/* Boas-vindas: uma vez por visita (sessionStorage) */}
@@ -221,7 +243,8 @@ function Shell() {
         onConfirm={handleConfirmOrder}
         qrTable={qrTable}
         itemCount={cart.count}
-        total={cart.total}
+        total={orderTotal}
+        serviceFeeIncluded={serviceFee?.checked && serviceFee.amount > 0 ? serviceFee.amount : 0}
         payFirst={!!qrTable?.digitalPayment}
       />
     </>

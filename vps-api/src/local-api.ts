@@ -46,6 +46,8 @@ export interface CreatePedidoBody {
   tableNumber?: number | string;
   /** Origem do cardapio-app — retorno do checkout do pagamento digital. */
   returnUrl?: string;
+  /** Pagamento digital: true = manteve a taxa sugerida, false = desmarcou, ausente = não exibida. */
+  serviceFee?: boolean;
   items: PedidoItem[];
 }
 
@@ -62,6 +64,7 @@ export interface PedidoResponse {
 export interface AddItemsBody {
   items: PedidoItem[];
   returnUrl?: string;
+  serviceFee?: boolean;
 }
 
 export interface AddItemsResponse {

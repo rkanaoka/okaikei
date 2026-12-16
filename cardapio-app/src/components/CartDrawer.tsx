@@ -5,6 +5,7 @@ import { APP_MAX_WIDTH, C, FONT, RADIUS, SHADOW, formatPrice } from '../theme';
 import QuantityControl from './QuantityControl';
 import FoodImage from './FoodImage';
 import { IconBag, IconClose, IconTrash } from './Icons';
+import { formatPercent, type ServiceFeeView } from '../lib/serviceFee';
 
 interface Props {
   /** Sem comanda aberta: segue para a identificação (nome + mesa). */
@@ -13,9 +14,11 @@ interface Props {
   onAddToExisting: () => Promise<void>;
   /** Mesa com pagamento digital: "Pagar e enviar…" (o pedido só vai à cozinha após aprovação). */
   payFirst?: boolean;
+  /** Taxa de serviço sugerida (pagamento digital): discriminada na conta, desmarcável. */
+  serviceFee?: ServiceFeeView;
 }
 
-export default function CartDrawer({ onOrder, onAddToExisting, payFirst }: Props) {
+export default function CartDrawer({ onOrder, onAddToExisting, payFirst, serviceFee }: Props) {
   const cart = useCart();
   const session = getSession();
   const [sending, setSending] = useState(false);
@@ -209,9 +212,35 @@ export default function CartDrawer({ onOrder, onAddToExisting, payFirst }: Props
             </ul>
 
             <footer style={{ padding: '14px 20px calc(18px + env(safe-area-inset-bottom))', background: C.surface, borderRadius: '22px 22px 0 0', boxShadow: SHADOW.floating }}>
+              {serviceFee && (
+                <div style={{ marginBottom: 10, paddingBottom: 10, borderBottom: `1px dashed ${C.border}`, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: C.textMuted }}>
+                    <span>Subtotal</span>
+                    <span>{formatPrice(cart.total)}</span>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: serviceFee.checked ? C.text : C.textMuted, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={serviceFee.checked}
+                      onChange={(e) => serviceFee.onToggle(e.target.checked)}
+                      disabled={sending}
+                      style={{ width: 20, height: 20, accentColor: C.primary, margin: 0, flexShrink: 0, cursor: 'pointer' }}
+                    />
+                    <span style={{ flex: 1 }}>
+                      Taxa de serviço ({formatPercent(serviceFee.percent)})
+                      <span style={{ display: 'block', fontSize: 11, color: C.textMuted }}>Opcional · desmarque se não quiser pagar</span>
+                    </span>
+                    <span style={{ textDecoration: serviceFee.checked ? 'none' : 'line-through' }}>
+                      {formatPrice(serviceFee.amount)}
+                    </span>
+                  </label>
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 }}>
                 <span style={{ fontSize: 15, color: C.textMuted }}>Total</span>
-                <span style={{ fontSize: 22, fontWeight: 600, color: C.text }}>{formatPrice(cart.total)}</span>
+                <span style={{ fontSize: 22, fontWeight: 600, color: C.text }}>
+                  {formatPrice(cart.total + (serviceFee?.checked ? serviceFee.amount : 0))}
+                </span>
               </div>
               {error && (
                 <div role="alert" style={{ background: '#FDECEC', color: C.danger, borderRadius: 12, padding: '10px 14px', fontSize: 13, marginBottom: 12 }}>

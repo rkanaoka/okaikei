@@ -152,7 +152,7 @@ export default function PaymentStatusModal({ pending, onPaid, onSettled, onRetry
             {badge('#E5F6EC', C.success, '✓')}
             <h2 id="payment-title" style={{ margin: 0, fontSize: 20, fontWeight: 600, color: C.text }}>Pagamento aprovado!</h2>
             <p style={{ margin: '8px 0 0', fontSize: 14, color: C.textMuted, lineHeight: 1.5 }}>
-              {formatPrice(view.status.amount)} pagos. Seu pedido foi enviado para a cozinha. 🍜
+              {formatPrice(view.status.amount)} pagos{view.status.serviceFee ? ` (inclui ${formatPrice(view.status.serviceFee)} de taxa de serviço)` : ''}. Seu pedido foi enviado para a cozinha. 🍜
             </p>
             <button type="button" style={primaryBtn} onClick={onViewComanda}>Acompanhar meu pedido</button>
           </>

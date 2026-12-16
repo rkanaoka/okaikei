@@ -63,6 +63,7 @@ export default function CardapioDigitalPagamento() {
     return {
       enabled: s.enabled, provider: s.provider, tableTypes: s.tableTypes, tableIds: s.tableIds,
       appUrl: s.appUrl, checkoutMinutes: s.checkoutMinutes,
+      serviceFee: { enabled: s.serviceFee.enabled, percent: s.serviceFee.percent },
     };
   }
 
@@ -276,6 +277,35 @@ export default function CardapioDigitalPagamento() {
         </div>
       </Card>
 
+      {/* ── Taxa de serviço ──────────────────────────────────────── */}
+      <Card style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 800, fontSize: 15, color: BRAND.navy }}>Taxa de serviço sugerida</div>
+            <div style={{ fontSize: 12, color: '#888', marginTop: 2, lineHeight: 1.5 }}>
+              Ligada, o carrinho mostra subtotal, taxa e total, com a taxa <b>já marcada</b>; o cliente pode desmarcar
+              antes de pagar. Base: itens com "cobra taxa de serviço" (igual ao caixa). O valor pago de taxa (ou zero, se o
+              cliente desmarcar) fica registrado como gorjeta na comanda, então o caixa não cobra de novo.
+              Desligada, o pagamento online cobra só os itens e a taxa fica para o caixa.
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: d.serviceFee?.enabled ? BRAND.green : '#aaa' }}>{d.serviceFee?.enabled ? 'Ativa' : 'Desativada'}</span>
+            <Toggle checked={!!d.serviceFee?.enabled}
+              onChange={(v) => set({ serviceFee: { enabled: v, percent: d.serviceFee?.percent ?? 10 } })}
+              label="Sugerir taxa de serviço" />
+          </div>
+        </div>
+        {d.serviceFee?.enabled && (
+          <div style={{ marginTop: 14, maxWidth: 200 }}>
+            <Field label="Percentual (%)">
+              <input style={inputStyle} type="number" min={0.01} max={30} step={0.5} value={d.serviceFee.percent}
+                onChange={(e) => set({ serviceFee: { enabled: true, percent: Number(e.target.value) } })} />
+            </Field>
+          </div>
+        )}
+      </Card>
+
       {/* ── Histórico ────────────────────────────────────────────── */}
       <Card style={{ marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
@@ -300,7 +330,7 @@ export default function CardapioDigitalPagamento() {
                       <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3', whiteSpace: 'nowrap' }}>{new Date(h.createdAt).toLocaleString('pt-BR')}</td>
                       <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3' }}>{h.table ?? '—'}{h.kind === 'ADD' ? ' (itens extras)' : ''}</td>
                       <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3' }}>{h.customerName ?? '—'}</td>
-                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3' }}>{fmtBRL(h.amount)}</td>
+                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3' }}>{fmtBRL(h.amount)}{h.serviceFee > 0 && <span style={{ color: '#999' }}> (taxa {fmtBRL(h.serviceFee)})</span>}</td>
                       <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3', color: st.color, fontWeight: 700 }}>{st.label}</td>
                       <td style={{ padding: '6px 8px', borderBottom: '1px solid #f3f3f3', color: '#888' }}>{h.failureReason ?? h.providerPaymentId ?? ''}</td>
                     </tr>

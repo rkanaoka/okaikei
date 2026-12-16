@@ -46,6 +46,12 @@ export function handleBackendError(err: unknown, reply: FastifyReply, context: s
 }
 
 /** Origem do app (retorno do checkout). O backend só usa se o admin não fixou o endereço. */
+/** Taxa de serviço sugerida: true = cliente manteve, false = desmarcou, ausente = não exibida (não cobra). */
+function serviceFeeOf(req: FastifyRequest): boolean | undefined {
+  const v = (req.body as { serviceFee?: unknown } | undefined)?.serviceFee;
+  return typeof v === 'boolean' ? v : undefined;
+}
+
 function returnUrlOf(req: FastifyRequest): string | undefined {
   const body = (req.body ?? {}) as { returnUrl?: unknown };
   const fromBody = typeof body.returnUrl === 'string' ? body.returnUrl : undefined;
@@ -103,7 +109,7 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
-        const { status, data } = await createPedido({ ...(req.body as CreatePedidoBody), returnUrl: returnUrlOf(req) });
+        const { status, data } = await createPedido({ ...(req.body as CreatePedidoBody), returnUrl: returnUrlOf(req), serviceFee: serviceFeeOf(req) });
         // 202 = mesa com pagamento digital: o app redireciona para o checkout
         return reply.status(status === 202 ? 202 : 201).header('Cache-Control', 'no-store').send(data);
       } catch (err) {
@@ -174,7 +180,7 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
-        const { status, data } = await addPedidoItems(token, { ...(req.body as AddItemsBody), returnUrl: returnUrlOf(req) });
+        const { status, data } = await addPedidoItems(token, { ...(req.body as AddItemsBody), returnUrl: returnUrlOf(req), serviceFee: serviceFeeOf(req) });
         return reply.status(status === 202 ? 202 : 200).header('Cache-Control', 'no-store').send(data);
       } catch (err) {
         return handleBackendError(err, reply, `POST /api/pedidos/${token}/items`);

@@ -26,6 +26,8 @@ interface StoredSettings {
   appUrl: string;
   /** Minutos para o cliente concluir o pagamento (Stripe aceita 30 a 1440). */
   checkoutMinutes: number;
+  /** Sugestão de taxa de serviço no pagamento online (o cliente pode desmarcar no carrinho). */
+  serviceFee: { enabled: boolean; percent: number };
   stripe: { secretKey: string; webhookSecret: string };
   updatedAt: string | null;
 }
@@ -48,6 +50,7 @@ export interface DigitalPaymentSaveDto {
   tableIds?: string[];
   appUrl?: string;
   checkoutMinutes?: number;
+  serviceFee?: { enabled?: boolean; percent?: number };
   /** undefined/'' = mantém a chave salva; null = apaga. */
   stripe?: { secretKey?: string | null; webhookSecret?: string | null };
 }
@@ -59,6 +62,7 @@ const DEFAULTS: StoredSettings = {
   tableIds: [],
   appUrl: '',
   checkoutMinutes: 30,
+  serviceFee: { enabled: false, percent: 10 },
   stripe: { secretKey: '', webhookSecret: '' },
   updatedAt: null,
 };
@@ -84,6 +88,7 @@ export class DigitalPaymentSettingsService {
     return {
       ...DEFAULTS,
       ...v,
+      serviceFee: { ...DEFAULTS.serviceFee, ...(v.serviceFee ?? {}) },
       stripe: { ...DEFAULTS.stripe, ...(v.stripe ?? {}) },
       updatedAt: row ? row.updatedAt.toISOString() : null,
     };
@@ -125,7 +130,7 @@ export class DigitalPaymentSettingsService {
 
   async save(dto: DigitalPaymentSaveDto): Promise<DigitalPaymentAdminView> {
     const cur = await this.load();
-    const next: StoredSettings = { ...cur, stripe: { ...cur.stripe } };
+    const next: StoredSettings = { ...cur, serviceFee: { ...cur.serviceFee }, stripe: { ...cur.stripe } };
 
     if (dto.enabled !== undefined) next.enabled = !!dto.enabled;
     if (dto.provider !== undefined) {
@@ -156,6 +161,14 @@ export class DigitalPaymentSettingsService {
       const m = Math.round(Number(dto.checkoutMinutes));
       if (!(m >= 30 && m <= 1440)) throw new BadRequestException('Tempo para pagar: entre 30 e 1440 minutos.');
       next.checkoutMinutes = m;
+    }
+    if (dto.serviceFee) {
+      if (dto.serviceFee.enabled !== undefined) next.serviceFee.enabled = !!dto.serviceFee.enabled;
+      if (dto.serviceFee.percent !== undefined) {
+        const pct = Math.round(Number(dto.serviceFee.percent) * 100) / 100;
+        if (!(pct > 0 && pct <= 30)) throw new BadRequestException('Taxa de serviço: entre 0,01% e 30%.');
+        next.serviceFee.percent = pct;
+      }
     }
     if (dto.stripe) {
       const { secretKey, webhookSecret } = dto.stripe;
@@ -194,6 +207,12 @@ export class DigitalPaymentSettingsService {
       create: { key: CONFIG_KEY, value: value as any },
     });
     return this.getForAdmin();
+  }
+
+  /** Percentual da taxa de serviço sugerida no pagamento online, ou null se desligada. */
+  async serviceFeePercent(): Promise<number | null> {
+    const s = await this.load();
+    return s.serviceFee.enabled && s.serviceFee.percent > 0 ? s.serviceFee.percent : null;
   }
 
   /** A mesa exige pagamento digital antes de enviar o pedido? */

@@ -28,6 +28,8 @@ export interface QrTable {
   label: string;
   /** Mesa exige pagamento digital antes de enviar o pedido (informativo; o servidor decide). */
   digitalPayment?: boolean;
+  /** % da taxa de serviço sugerida no pagamento online (null/ausente = sem taxa). */
+  serviceFeePercent?: number | null;
   /** QR inexistente/trocado (resposta 404 do backend). */
   invalid?: boolean;
   savedAt: number;

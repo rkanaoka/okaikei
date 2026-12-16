@@ -41,7 +41,15 @@ Mesas configuradas pagam pelo celular ANTES do pedido ir para a cozinha/bar.
 - Recusado/expirado/cancelado → FAILED/EXPIRED/CANCELED; o app avisa que o pedido NÃO foi enviado (carrinho preservado).
 - Nova integração: implementar `DigitalPaymentProvider` (`application/contracts/digital-payment-provider.port.ts`) em
   `infrastructure/payment-providers/` e incluir no factory `DIGITAL_PAYMENT_PROVIDERS` do módulo.
-- Taxa de serviço/descontos de fechamento NÃO entram no pagamento online (só os itens); o restante fica para o caixa.
+- Taxa de serviço sugerida (config `serviceFee: { enabled, percent }`, padrão desligada/10%): o app recebe o % em
+  `POST /cardapio/mesa/acesso` (`serviceFeePercent`) e `chargeServiceFee` de cada item no menu; o carrinho mostra
+  subtotal + taxa (checkbox já marcado, desmarcável) + total. O pedido envia `serviceFee`: `true` cobra, `false` = recusou,
+  ausente = app não exibiu → **não cobra** (nunca se cobra taxa que o cliente não viu). Valor recalculado aqui (base =
+  itens com chargeServiceFee, arredondado no centavo), vira linha própria no Stripe e fica em `digital_payments.service_fee`.
+  Ao aprovar, se a taxa foi oferecida (`service_fee_percent` não nulo), a comanda recebe gorjeta `fixed` = soma das taxas
+  pagas (0 se recusou) — o caixa não cobra de novo e o acerto dos garçons usa esse valor. Percentual já definido pelo
+  operador na comanda não é sobrescrito. Taxa desligada → só os itens; a taxa fica para o caixa (como antes).
+- Descontos de fechamento NÃO entram no pagamento online.
 
 ## Vitrine do app (Admin > Cardápio > Cardápio digital)
 `CardapioDigitalSettingsService` guarda boas-vindas, ofertas, destaques ("mais pedidos"),

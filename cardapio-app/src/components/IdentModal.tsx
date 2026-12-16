@@ -11,13 +11,15 @@ interface Props {
   /** Resumo exibido acima do botão ("3 itens · R$ 120,00"). */
   itemCount: number;
   total: number;
+  /** Taxa de serviço incluída no total (0 = sem taxa). */
+  serviceFeeIncluded?: number;
   /** Mesa com pagamento digital: o pedido só vai para a cozinha depois do pagamento aprovado. */
   payFirst?: boolean;
 }
 
 const NAME_KEY = 'bdg_last_name';
 
-export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCount, total, payFirst }: Props) {
+export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCount, total, serviceFeeIncluded = 0, payFirst }: Props) {
   // Lembra o nome do último pedido neste aparelho — evita redigitar a cada visita
   const [customerName, setCustomerName] = useState(() => {
     try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; }
@@ -200,6 +202,7 @@ export default function IdentModal({ open, onClose, onConfirm, qrTable, itemCoun
           </button>
           <div style={{ textAlign: 'center', fontSize: 12, color: C.textMuted, marginTop: -6 }}>
             {itemCount} {itemCount === 1 ? 'item' : 'itens'} no pedido
+            {serviceFeeIncluded > 0 && ` · inclui ${formatPrice(serviceFeeIncluded)} de taxa de serviço`}
             {payFirst && ' · o pedido vai para a cozinha após o pagamento ser aprovado'}
           </div>
         </form>

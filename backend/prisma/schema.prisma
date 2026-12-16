@@ -920,7 +920,10 @@ model DigitalPayment {
   tableId           String?   @map("table_id") @db.Uuid
   customerName      String?   @map("customer_name") @db.VarChar(100)
   items             Json      // [{ menuItemId, name, quantity, unitPrice, notes }]
-  amount            Decimal   @db.Decimal(10, 2)
+  amount            Decimal   @db.Decimal(10, 2)          // total cobrado = itens + taxa de serviço
+  serviceFee        Decimal   @default(0) @map("service_fee") @db.Decimal(10, 2)
+  // % sugerido quando o cliente iniciou o pagamento; null = taxa desligada no admin (fica para o caixa)
+  serviceFeePercent Decimal?  @map("service_fee_percent") @db.Decimal(5, 2)
   currency          String    @default("brl") @db.VarChar(3)
   providerRef       String?   @unique @map("provider_ref") @db.VarChar(255)  // Stripe: Checkout Session id
   providerPaymentId String?   @map("provider_payment_id") @db.VarChar(255)   // Stripe: PaymentIntent id

@@ -14,6 +14,8 @@ export interface EnrichedOrderItem {
   quantity: number;
   unitPrice: number;
   notes: string | null;
+  /** false = item fora da base da taxa de serviço (MenuItem.chargeServiceFee). */
+  chargeServiceFee?: boolean;
 }
 
 type Db = PrismaService | Prisma.TransactionClient;
