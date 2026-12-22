@@ -1,16 +1,25 @@
 import { useState, useEffect, useCallback } from 'react';
 import { menuApi } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, TableHead } from './shared';
+import ModelosCardapio from './ModelosCardapio';
+
+const TABS = [
+  { id:'categorias', label:'Categorias' },
+  { id:'modelos',    label:'Modelos de cardápio' },
+] as const;
+type TabId = typeof TABS[number]['id'];
 
 export default function Categorias() {
+  const [tab, setTab] = useState<TabId>('categorias');
   const [categories, setCategories] = useState<any[]>([]);
   const [loading, setLoading]       = useState(true);
-  const [form, setForm]             = useState<{ id?:string; name:string; sortOrder:string } | null>(null);
+  const [form, setForm]             = useState<{ id?:string; name:string; sortOrder:string; showInDigitalMenu:boolean } | null>(null);
   const [saving, setSaving]         = useState(false);
   const [err, setErr]               = useState('');
   const [dragIndex, setDragIndex]   = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [reordering, setReordering] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -19,7 +28,8 @@ export default function Categorias() {
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // Recarrega ao voltar para a aba: aplicar um modelo muda a visibilidade das categorias
+  useEffect(() => { if (tab === 'categorias') load(); }, [load, tab]);
 
   function handleDragStart(idx: number) {
     setDragIndex(idx);
@@ -48,11 +58,21 @@ export default function Categorias() {
     }
   }
 
+  // Checkbox da lista: salva na hora. Oculta só no cardápio digital — o Caixa continua mostrando.
+  async function toggleDigital(c: any) {
+    const next = c.showInDigitalMenu === false;
+    setTogglingId(c.id);
+    setCategories(list => list.map(x => x.id === c.id ? { ...x, showInDigitalMenu: next } : x));
+    try { await menuApi.categories.update(c.id, { showInDigitalMenu: next }); }
+    catch (e:any) { alert(e.message); await load(); }
+    finally { setTogglingId(null); }
+  }
+
   async function save() {
     if (!form?.name.trim()) { setErr('Informe o nome da categoria.'); return; }
     setSaving(true); setErr('');
     try {
-      const dto = { name: form.name.trim(), sortOrder: parseInt(form.sortOrder) || 0 };
+      const dto = { name: form.name.trim(), sortOrder: parseInt(form.sortOrder) || 0, showInDigitalMenu: form.showInDigitalMenu };
       if (form.id) await menuApi.categories.update(form.id, dto);
       else         await menuApi.categories.create(dto);
       await load(); setForm(null);
@@ -65,12 +85,26 @@ export default function Categorias() {
       <PageHeader
         title="Categorias do Cardápio"
         subtitle="Agrupamento dos itens — ex: Prato Principal, Lanches, Cervejas"
-        action={
-          <Btn onClick={() => setForm({ name:'', sortOrder: String(categories.length) })}>
+        action={tab === 'categorias' && (
+          <Btn onClick={() => setForm({ name:'', sortOrder: String(categories.length), showInDigitalMenu: true })}>
             + Nova Categoria
           </Btn>
-        }
+        )}
       />
+
+      <div style={{ display:'flex', gap:8, marginBottom:20, borderBottom:'1px solid #e8ecf0' }}>
+        {TABS.map(t => (
+          <button key={t.id} onClick={() => setTab(t.id)} style={{
+            padding:'10px 18px', border:'none', background:'none', cursor:'pointer',
+            fontWeight:700, fontSize:13, borderBottom: tab === t.id ? `2px solid ${BRAND.orange}` : '2px solid transparent',
+            color: tab === t.id ? BRAND.navy : '#999',
+          }}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'modelos' && <ModelosCardapio />}
 
       {form && (
         <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,.55)', zIndex:200,
@@ -92,6 +126,11 @@ export default function Categorias() {
                 style={{ width:'100%', boxSizing:'border-box', border:'1.5px solid #dde', borderRadius:8,
                   padding:'10px 12px', fontSize:14, outline:'none', fontFamily:'inherit' }} />
             </div>
+            <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:13, color:'#444', cursor:'pointer', marginBottom:14 }}>
+              <input type="checkbox" checked={form.showInDigitalMenu}
+                onChange={e => setForm({...form, showInDigitalMenu:e.target.checked})} />
+              Mostrar no cardápio digital
+            </label>
             {err && <p style={{ color:BRAND.red, fontSize:13, margin:'0 0 12px' }}>{err}</p>}
             <div style={{ display:'flex', gap:10, justifyContent:'flex-end' }}>
               <Btn variant="ghost" onClick={() => { setForm(null); setErr(''); }}>Cancelar</Btn>
@@ -101,17 +140,18 @@ export default function Categorias() {
         </div>
       )}
 
-      {loading ? <p style={{ color:'#aaa', fontSize:13 }}>Carregando...</p> : (
+      {tab === 'categorias' && (loading ? <p style={{ color:'#aaa', fontSize:13 }}>Carregando...</p> : (
         <Card style={{ padding:0, overflow:'hidden' }}>
           <p style={{ margin:0, padding:'12px 16px', fontSize:12, color:'#999', borderBottom:'1px solid #f5f5f5' }}>
             Arraste pelo ⠿ para reordenar — essa é a ordem que aparece no cardápio digital.
+            {' '}Desmarque “Cardápio digital” para esconder a categoria do cliente (ela continua no Caixa).
             {reordering && <span style={{ color:BRAND.orange, fontWeight:700 }}> Salvando…</span>}
           </p>
           <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
-            <TableHead cols={['','Nome','Ordem','Ações']} />
+            <TableHead cols={['','Nome','Ordem','Cardápio digital','Ações']} />
             <tbody>
               {categories.length === 0 && (
-                <tr><td colSpan={4} style={{ padding:'40px', textAlign:'center', color:'#ccc' }}>Nenhuma categoria cadastrada</td></tr>
+                <tr><td colSpan={5} style={{ padding:'40px', textAlign:'center', color:'#ccc' }}>Nenhuma categoria cadastrada</td></tr>
               )}
               {categories.map((c:any, idx:number) => (
                 <tr key={c.id}
@@ -129,7 +169,15 @@ export default function Categorias() {
                   <td style={{ padding:'12px 16px', fontWeight:700, color:BRAND.navy }}>{c.name}</td>
                   <td style={{ padding:'12px 16px', color:'#888' }}>{c.sortOrder}</td>
                   <td style={{ padding:'12px 16px' }}>
-                    <Btn small variant="ghost" onClick={() => setForm({ id:c.id, name:c.name, sortOrder:String(c.sortOrder) })}>
+                    <label style={{ display:'inline-flex', alignItems:'center', gap:6, cursor:'pointer',
+                      fontSize:12, fontWeight:700, color: c.showInDigitalMenu === false ? '#aaa' : BRAND.green }}>
+                      <input type="checkbox" checked={c.showInDigitalMenu !== false}
+                        disabled={togglingId === c.id} onChange={() => toggleDigital(c)} />
+                      {c.showInDigitalMenu === false ? 'Oculta' : 'Visível'}
+                    </label>
+                  </td>
+                  <td style={{ padding:'12px 16px' }}>
+                    <Btn small variant="ghost" onClick={() => setForm({ id:c.id, name:c.name, sortOrder:String(c.sortOrder), showInDigitalMenu: c.showInDigitalMenu !== false })}>
                       Editar
                     </Btn>
                   </td>
@@ -138,7 +186,7 @@ export default function Categorias() {
             </tbody>
           </table>
         </Card>
-      )}
+      ))}
     </div>
   );
 }

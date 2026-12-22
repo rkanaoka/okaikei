@@ -174,7 +174,8 @@ export default function Cardapio() {
   }
 
   async function del(id: string) {
-    if (!confirm('Remover este item do cardápio?')) return;
+    if (!confirm('Excluir este item do cardápio?\n\nEle sai de todas as listas (Caixa, cardápio digital e admin). '
+      + 'Vendas anteriores continuam no histórico. Para só tirar de venda por um tempo, use "Disponível".')) return;
     try { await menuApi.remove(id); await load(); }
     catch(e:any) { alert(e.message); }
   }

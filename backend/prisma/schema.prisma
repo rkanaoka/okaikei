@@ -59,12 +59,28 @@ model MenuCategory {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   name      String   @db.VarChar(60)
   sortOrder Int      @default(0) @map("sort_order")
+  // false = categoria (e seus itens) some do cardápio digital (cardapio-app); continua no Caixa
+  showInDigitalMenu Boolean @default(true) @map("show_in_digital_menu")
   createdAt DateTime @default(now()) @map("created_at")
 
   items MenuItem[]
   partnershipCoupons PartnershipCoupon[]
 
   @@map("menu_categories")
+}
+
+// ─── Modelos de cardápio (quais categorias aparecem no cardápio digital) ──────
+// Aplicar um modelo grava MenuCategory.showInDigitalMenu de todas as categorias. O modelo padrão
+// ("todas visíveis") é fixo no código e não fica nesta tabela.
+model MenuTemplate {
+  id                 String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  name               String   @db.VarChar(60)
+  // ids de MenuCategory visíveis; as demais ficam ocultas ao aplicar (ids de categoria removida são ignorados)
+  visibleCategoryIds String[] @default([]) @map("visible_category_ids")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("menu_templates")
 }
 
 // ─── Itens do Cardápio ────────────────────────────────────────────────────────
@@ -87,6 +103,9 @@ model MenuItem {
   availabilitySchedule Json?   @map("availability_schedule")
   // ids de OptionGroup, na ordem de exibição escolhida para este item (a vinculação em si é o relation abaixo)
   optionGroupOrder String[] @default([]) @map("option_group_order")
+  // Exclusão lógica (Admin › Cardápio › Itens › Excluir). A linha fica por causa do histórico de vendas
+  // (ComandaItem aponta para ela); item excluído some de todas as listagens e não pode ser pedido.
+  deletedAt        DateTime? @map("deleted_at")
 
   // ── Classificação fiscal (NFC-e / Focus NFe) ─────────────────────────────────
   // Tudo opcional e SEM valor padrão tributário: nenhum código é preenchido por

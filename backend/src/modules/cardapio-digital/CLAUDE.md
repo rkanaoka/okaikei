@@ -25,6 +25,17 @@ Implementado via `ApiKeyGuard` (NestJS Guard).
 | POST   | `/cardapio/pagamentos/:id/cancelar` | Cliente desistiu do checkout              |
 | POST   | `/cardapio/pagamentos/webhook/:provider` | Webhook do provedor repassado pela VPS `{ payload (corpo bruto), signature }` |
 
+## Categorias ocultas no cardápio digital
+- `MenuCategory.showInDigitalMenu` (checkbox em Admin › Cardápio › Categorias, padrão ligado).
+- Desligada: `GET /cardapio/menu` não devolve a categoria nem seus itens (filtro `VISIBLE_IN_DIGITAL_MENU`;
+  item sem categoria continua visível) e `computeUnitPrice` recusa pedido de item dela vindo do app.
+- O Caixa (PDV) e o pdvmobile não usam esse filtro: a categoria segue disponível lá.
+- Modelos de cardápio (aba em Categorias; `MenuTemplatesService`, `GET/POST /menu/templates`, `PUT/DELETE
+  /menu/templates/:id`, `POST /menu/templates/:id/apply`): tabela `menu_templates` com `visibleCategoryIds`.
+  Aplicar grava `showInDigitalMenu` de TODAS as categorias (as do modelo = true, demais = false) numa transação.
+  Modelo `default` ("todas as categorias") é fixo no código: só aplicar, nunca editar/excluir. "Em uso" na tela =
+  modelo cujo conjunto bate com a visibilidade atual.
+
 ## Pagamento digital (Admin > Cardápio > Cardápio digital > aba "Pagamento digital")
 Mesas configuradas pagam pelo celular ANTES do pedido ir para a cozinha/bar.
 - Config: SystemConfig `cardapio_pagamento_digital` (`DigitalPaymentSettingsService`): ativo, integração (`stripe`),
@@ -42,7 +53,8 @@ Mesas configuradas pagam pelo celular ANTES do pedido ir para a cozinha/bar.
 - Nova integração: implementar `DigitalPaymentProvider` (`application/contracts/digital-payment-provider.port.ts`) em
   `infrastructure/payment-providers/` e incluir no factory `DIGITAL_PAYMENT_PROVIDERS` do módulo.
 - Taxa de serviço sugerida (config `serviceFee: { enabled, percent }`, padrão desligada/10%): o app recebe o % em
-  `POST /cardapio/mesa/acesso` (`serviceFeePercent`) e `chargeServiceFee` de cada item no menu; o carrinho mostra
+  `GET /cardapio/menu` (`settings.serviceFeePercent`, atualiza sem reescanear o QR; `POST /cardapio/mesa/acesso`
+  também devolve, como reserva) e `chargeServiceFee` de cada item no menu; o carrinho mostra
   subtotal + taxa (checkbox já marcado, desmarcável) + total. O pedido envia `serviceFee`: `true` cobra, `false` = recusou,
   ausente = app não exibiu → **não cobra** (nunca se cobra taxa que o cliente não viu). Valor recalculado aqui (base =
   itens com chargeServiceFee, arredondado no centavo), vira linha própria no Stripe e fica em `digital_payments.service_fee`.

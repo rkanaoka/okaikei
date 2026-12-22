@@ -65,6 +65,7 @@ export class PrismaFiscalRepository implements FiscalRepositoryPort {
 
   listMenuItemsFiscal() {
     return this.db.menuItem.findMany({
+      where: { deletedAt: null },
       select: PrismaFiscalRepository.ITEM_SELECT,
       orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { name: 'asc' }],
     });

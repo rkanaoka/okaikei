@@ -35,7 +35,8 @@ export class FiscalController {
   // ── Estado (o frontend decide se mostra os botões fiscais) ──
   @Get('status')
   async status() {
-    return { enabled: await this.settings.isEnabled() };
+    const [enabled, { ambiente }] = await Promise.all([this.settings.isEnabled(), this.settings.getSettings()]);
+    return { enabled, ambiente };
   }
 
   // ── Configuração ─────────────────────────────────────────────────────────

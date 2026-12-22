@@ -25,12 +25,22 @@ export const DEFAULT_ENABLED: Record<TemplateType, boolean> = {
 export const DEFAULT_FEED_LINES = 5;
 export const MAX_FEED_LINES = 20;
 
+/**
+ * Tamanho da letra do corpo do ticket (o título continua em destaque):
+ * 'small' = fonte B (menor), 'normal' = fonte A, 'large' = altura dupla.
+ * Nenhum muda a largura em colunas, então os alinhamentos de 32 colunas continuam valendo.
+ */
+export const FONT_SIZES = ['small', 'normal', 'large'] as const;
+export type FontSize = typeof FONT_SIZES[number];
+export const DEFAULT_FONT_SIZE: FontSize = 'normal';
+
 /** cutMode: 'partial' | 'full' | 'none' (sem corte — destacar manualmente). */
 export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
   kitchen: {
     footerText:      '',
     cutMode:         'partial',
     feedLines:       DEFAULT_FEED_LINES,
+    fontSize:        DEFAULT_FONT_SIZE,
     showComanda:     true,
     showCliente:     true,
     showObservacoes: true,
@@ -40,6 +50,7 @@ export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
     footerText:      '',
     cutMode:         'partial',
     feedLines:       DEFAULT_FEED_LINES,
+    fontSize:        DEFAULT_FONT_SIZE,
     showComanda:     true,
     showCliente:     true,
     showObservacoes: true,
@@ -56,6 +67,7 @@ export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
     footerText:      'Obrigado pela visita! @bodogami',
     cutMode:         'full',
     feedLines:       DEFAULT_FEED_LINES,
+    fontSize:        DEFAULT_FONT_SIZE,
   },
   fiscal: {
     razaoSocial: 'Bodogami Ltda',
@@ -64,6 +76,7 @@ export const DEFAULT_CONFIGS: Record<TemplateType, Record<string, any>> = {
     footerText:  'Documento sem valor fiscal — emissão simplificada',
     cutMode:     'full',
     feedLines:   DEFAULT_FEED_LINES,
+    fontSize:    DEFAULT_FONT_SIZE,
   },
 };
 

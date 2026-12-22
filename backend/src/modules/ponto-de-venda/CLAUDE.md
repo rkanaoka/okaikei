@@ -36,6 +36,12 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
 - Conferência e junção de mesas usam o final do modelo "Fechamento de Conta"; o DANFE-NFC-e (módulo fiscal)
   usa o do modelo "Cupom Fiscal" via `PrintingService.ticketEndingFor('fiscal')`.
 
+## Tamanho da letra (`fontSize` no config do modelo)
+- `small` (fonte B) | `normal` (padrão) | `large` (altura dupla) — aplicado ao corpo por `bodySize(cfg)` (ESC ! n);
+  o título continua em destaque. Nenhum muda a largura em colunas (layouts de 32 colunas seguem válidos).
+- Conferência e junção de mesas usam o tamanho do modelo "Fechamento de Conta". `ticketEnding` volta ao normal
+  antes do avanço do papel, para `feedLines` medir o mesmo em qualquer tamanho.
+
 ## Opções no ticket da cozinha/bar (`order-item-notes.ts`)
 - As opções chegam como texto em `ComandaItem.notes` (`Grupo: Op1, Op2; Grupo2: Op3`, + ` | obs` no Caixa).
 - `parseItemNotes` separa: trecho cujo prefixo é o nome de um grupo cadastrado → opções (uma linha `>> Opção`, negrito,
@@ -45,6 +51,13 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
 - Botão 🔁 por item na comanda do Caixa (com confirmação). `PrintingService.reprintOrderItems` usa o mesmo roteamento
   por categoria do pedido; o ticket sai com faixa **REENVIO** (letra dupla, fundo invertido) no topo e no rodapé e
   o horário do pedido original. Não altera status nem valores. Devolve onde imprimiu / ficou na fila de contingência.
+
+## Exclusão de item do cardápio (`DELETE /api/menu/:id`)
+- Exclusão lógica: `MenuItem.deletedAt` + `available=false` (`MenuRepositoryPort.deleteItem`). Não apagar a linha:
+  `ComandaItem` aponta para ela (histórico de vendas, relatórios, NFC-e).
+- Item excluído não aparece em nenhuma listagem (Caixa, admin, exportação, cardápio digital, fiscal, vínculos de
+  grupos de opções) e `MenuService.update` recusa editá-lo. Toda consulta nova de itens deve filtrar `deletedAt: null`.
+- "Disponível" (checkbox) é só tirar de venda temporariamente; o item continua na lista do admin.
 
 ## Exportação do cardápio (`GET /api/menu/export`, permissão 'cardapio')
 - `MenuExportService` gera .xlsx (exceljs): abas Cardápio (todos os pratos, inclusive indisponíveis, com impressão,

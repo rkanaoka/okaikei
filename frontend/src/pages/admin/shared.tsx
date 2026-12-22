@@ -15,19 +15,25 @@ export const PRINT_CAT_LABELS: Record<string,string> = {
 };
 
 export function todayStart() { const d = new Date(); d.setHours(0,0,0,0); return d; }
+/** Comanda sem nenhum item cobrado (cancelar um item o remove da comanda): não há valor de venda. */
+export function hasNoItems(c: any) { return !(c.items ?? []).some((i: any) => i.status !== 'CANCELLED'); }
 export function getSubtotal(c: any) {
-  return (c.items ?? []).reduce((s: number, i: any) => s + i.quantity * parseFloat(i.unitPrice), 0);
+  return (c.items ?? []).filter((i: any) => i.status !== 'CANCELLED').reduce((s: number, i: any) => s + i.quantity * parseFloat(i.unitPrice), 0);
 }
 export function getTotal(c: any) {
+  // Sem itens o total é zero, mesmo que exista pagamento antecipado (ex.: cardápio digital) sem estorno.
+  if (hasNoItems(c)) return 0;
   if (c.payments?.length) return c.payments.reduce((s: number, p: any) => s + parseFloat(p.amount), 0);
   return getSubtotal(c);
 }
 export function getSurcharge(c: any) {
+  if (hasNoItems(c)) return 0;
   const sub = getSubtotal(c);
   const v = parseFloat(c.surchargeValue) || 0;
   return c.surchargeType === 'percent' ? sub * v / 100 : v;
 }
 export function getDiscount(c: any) {
+  if (hasNoItems(c)) return 0;
   const sub = getSubtotal(c);
   const raw = c.discountType === 'percent' ? sub * (parseFloat(c.discountValue) || 0) / 100 : (parseFloat(c.discountValue) || 0);
   const discVal = Math.min(sub, Math.max(0, raw));

@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Query, Res, UseGuards } from '@nestjs/common';
 import { MenuService } from '@/modules/ponto-de-venda/application/use-cases/menu.service';
 import { MenuExportService } from '@/modules/ponto-de-venda/application/use-cases/menu-export.service';
+import { MenuTemplatesService } from '@/modules/ponto-de-venda/application/use-cases/menu-templates.service';
 import { JwtAuthGuard } from '@/modules/auth/infrastructure/guards/jwt-auth.guard';
 import { PermissionsGuard, RequirePermission } from '@/modules/auth/infrastructure/guards/permissions.guard';
 
@@ -9,7 +10,36 @@ export class MenuController {
   constructor(
     private readonly menu: MenuService,
     private readonly exporter: MenuExportService,
+    private readonly templates: MenuTemplatesService,
   ) {}
+
+  // ── Modelos de cardápio (categorias visíveis no cardápio digital) — antes de ':id' ──
+  // 'default' = modelo fixo "todas as categorias" (só aplicar).
+
+  @Get('templates')
+  listTemplates() {
+    return this.templates.list();
+  }
+
+  @Post('templates')
+  createTemplate(@Body() body: { name: string; visibleCategoryIds: string[] }) {
+    return this.templates.create(body);
+  }
+
+  @Put('templates/:id')
+  updateTemplate(@Param('id') id: string, @Body() body: { name?: string; visibleCategoryIds?: string[] }) {
+    return this.templates.update(id, body);
+  }
+
+  @Delete('templates/:id')
+  deleteTemplate(@Param('id') id: string) {
+    return this.templates.remove(id);
+  }
+
+  @Post('templates/:id/apply')
+  applyTemplate(@Param('id') id: string) {
+    return this.templates.apply(id);
+  }
 
   // ── Categorias (declaradas antes de ':id' para não colidir na rota) ────────
 
@@ -19,12 +49,12 @@ export class MenuController {
   }
 
   @Post('categories')
-  createCategory(@Body() body: { name: string; sortOrder?: number }) {
+  createCategory(@Body() body: { name: string; sortOrder?: number; showInDigitalMenu?: boolean }) {
     return this.menu.createCategory(body);
   }
 
   @Put('categories/:id')
-  updateCategory(@Param('id') id: string, @Body() body: { name?: string; sortOrder?: number }) {
+  updateCategory(@Param('id') id: string, @Body() body: { name?: string; sortOrder?: number; showInDigitalMenu?: boolean }) {
     return this.menu.updateCategory(id, body);
   }
 

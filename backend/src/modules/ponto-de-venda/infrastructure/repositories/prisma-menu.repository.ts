@@ -16,7 +16,7 @@ export class PrismaMenuRepository implements MenuRepositoryPort {
 
   async findAllItems(filter?: { available?: boolean }) {
     return this.prisma.menuItem.findMany({
-      where:   filter?.available !== undefined ? { available: filter.available } : {},
+      where:   { deletedAt: null, ...(filter?.available !== undefined ? { available: filter.available } : {}) },
       include: { menuCategory: true, ...OPTION_GROUPS_INCLUDE },
       orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { name: 'asc' }],
     });
@@ -68,12 +68,14 @@ export class PrismaMenuRepository implements MenuRepositoryPort {
     });
   }
 
-  async deactivateItem(id: string) {
-    return this.prisma.menuItem.update({ where: { id }, data: { available: false } });
+  /** Exclusão lógica: some das listagens e fica indisponível (o histórico de vendas continua apontando para ele). */
+  async deleteItem(id: string) {
+    return this.prisma.menuItem.update({ where: { id }, data: { available: false, deletedAt: new Date() } });
   }
 
   async findAllItemsForExport() {
     return this.prisma.menuItem.findMany({
+      where: { deletedAt: null },
       include: {
         menuCategory: true,
         optionGroups: { select: { id: true, name: true } },
@@ -91,11 +93,40 @@ export class PrismaMenuRepository implements MenuRepositoryPort {
     return this.prisma.menuCategory.findUnique({ where: { id } });
   }
 
-  async createCategory(data: { id: string; name: string; sortOrder?: number }) {
+  async createCategory(data: { id: string; name: string; sortOrder?: number; showInDigitalMenu?: boolean }) {
     return this.prisma.menuCategory.create({ data });
   }
 
-  async updateCategory(id: string, data: Partial<{ name: string; sortOrder: number }>) {
+  async updateCategory(id: string, data: Partial<{ name: string; sortOrder: number; showInDigitalMenu: boolean }>) {
     return this.prisma.menuCategory.update({ where: { id }, data });
+  }
+
+  async setDigitalMenuVisibility(visibleCategoryIds: string[]) {
+    await this.prisma.$transaction([
+      this.prisma.menuCategory.updateMany({ where: { id: { in: visibleCategoryIds } },    data: { showInDigitalMenu: true } }),
+      this.prisma.menuCategory.updateMany({ where: { id: { notIn: visibleCategoryIds } }, data: { showInDigitalMenu: false } }),
+    ]);
+  }
+
+  // ── Modelos de cardápio ──────────────────────────────────────────────────
+
+  async findAllTemplates() {
+    return this.prisma.menuTemplate.findMany({ orderBy: { name: 'asc' } });
+  }
+
+  async findTemplateById(id: string) {
+    return this.prisma.menuTemplate.findUnique({ where: { id } });
+  }
+
+  async createTemplate(data: { id: string; name: string; visibleCategoryIds: string[] }) {
+    return this.prisma.menuTemplate.create({ data });
+  }
+
+  async updateTemplate(id: string, data: Partial<{ name: string; visibleCategoryIds: string[] }>) {
+    return this.prisma.menuTemplate.update({ where: { id }, data });
+  }
+
+  async deleteTemplate(id: string) {
+    await this.prisma.menuTemplate.delete({ where: { id } });
   }
 }

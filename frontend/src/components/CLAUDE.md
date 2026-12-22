@@ -9,6 +9,7 @@ Componentes reutilizáveis entre páginas (não são rotas).
 | `CashRegisterMenu.tsx`  | Menu/modais de abertura, movimentação e fechamento de caixa |
 | `CurrencyInput.tsx`     | Campo padrão para digitar valores em R$                     |
 | `FiscalNfcePanel.tsx`   | Emitir/consultar/imprimir NFC-e de uma comanda fechada (Caixa); some com o fiscal desligado |
+| `FiscalOrderActions.tsx` | Documento fiscal na visualização do pedido (Admin › Relatórios › Pedidos): gerar NFC-e, imprimir, detalhes/retornos, cupons da venda, e-mail e cancelamento (cancelar e histórico exigem permissão `fiscal`); some com o fiscal desligado |
 | `ImageCropper.tsx`     | Enquadramento (arrastar/zoom) + otimização de foto no navegador (800×800 WebP, ~≤250 KB) antes do upload |
 | `MenuItemPicker.tsx`   | Seletor de itens do "Adicionar itens" (Caixa e Garçom): lista única agrupada por categoria, botões de categoria como âncoras de rolagem + scroll-spy, busca; ocupa 100% da altura do pai (o pai fixa a altura) |
 | `NewComandaModal.tsx`  | "Nova comanda" do Painel: escolhe a mesa → nome do cliente → abre `/caixa/:id?adicionar=1` (Caixa já abre o Adicionar itens) |

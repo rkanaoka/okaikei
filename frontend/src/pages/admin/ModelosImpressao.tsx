@@ -24,6 +24,13 @@ const PRINT_TABS = [
 ] as const;
 type PrintTabId = typeof PRINT_TABS[number]['id'];
 
+// Tamanho da letra do corpo do ticket (backend: bodySize em printing.service.ts).
+const FONT_SIZES = [
+  { id:'small',  label:'Pequena' },
+  { id:'normal', label:'Normal' },
+  { id:'large',  label:'Grande (altura dupla)' },
+] as const;
+
 function TemplateFields({ type, config, onChange }: { type:PrintTabId; config:any; onChange:(k:string,v:any)=>void }) {
   const textField = (key:string, label:string, placeholder?:string) => (
     <div style={{ marginBottom:14 }} key={key}>
@@ -40,6 +47,26 @@ function TemplateFields({ type, config, onChange }: { type:PrintTabId; config:an
     </label>
   );
   const feedLines = Number.isFinite(Number(config.feedLines)) ? Number(config.feedLines) : 5;
+  const fontField = (
+    <div style={{ marginBottom:14 }}>
+      <label style={{ display:'block', fontSize:12, fontWeight:700, color:'#666', marginBottom:5 }}>Tamanho da letra</label>
+      <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        {FONT_SIZES.map(f => {
+          const active = (config.fontSize ?? 'normal') === f.id;
+          return (
+            <button key={f.id} type="button" onClick={() => onChange('fontSize', f.id)} style={{
+              padding:'9px 14px', borderRadius:8, cursor:'pointer', fontFamily:'inherit', fontSize:13, fontWeight:700,
+              border:`1.5px solid ${active ? BRAND.orange : '#dde'}`, background: active ? '#fff4ec' : '#fff',
+              color: active ? BRAND.navy : '#666',
+            }}>{f.label}</button>
+          );
+        })}
+      </div>
+      <p style={{ margin:'6px 0 0', fontSize:12, color:'#999' }}>
+        Vale para o corpo do ticket; o título continua em destaque. A largura da linha não muda.
+      </p>
+    </div>
+  );
   const cutField = (
     <div style={{ display:'flex', gap:12, marginBottom:14, flexWrap:'wrap' }}>
       <div style={{ flex:'1 1 180px' }}>
@@ -83,6 +110,7 @@ function TemplateFields({ type, config, onChange }: { type:PrintTabId; config:an
           {checkField('showObservacoes', 'Mostrar observações do item')}
         </div>
         {textField('footerText', 'Mensagem no rodapé', 'Ex: Confirmar antes de sair')}
+        {fontField}
         {cutField}
       </>
     );
@@ -103,6 +131,7 @@ function TemplateFields({ type, config, onChange }: { type:PrintTabId; config:an
           {checkField('showAssinatura', 'Mostrar linha de assinatura (venda fiado)')}
         </div>
         {textField('footerText', 'Mensagem no rodapé', 'Obrigado pela visita!')}
+        {fontField}
         {cutField}
       </>
     );
@@ -115,6 +144,7 @@ function TemplateFields({ type, config, onChange }: { type:PrintTabId; config:an
       {textField('cnpj', 'CNPJ', '00.000.000/0001-00')}
       {textField('endereco', 'Endereço', 'Rua Exemplo, 123')}
       {textField('footerText', 'Mensagem no rodapé', 'Documento sem valor fiscal')}
+      {fontField}
       {cutField}
       <p style={{ fontSize:12, color:'#aaa', marginTop:8 }}>
         Este cupom é apenas um modelo de impressão — não substitui a emissão fiscal real (SAT/NFC-e).
@@ -136,7 +166,14 @@ function TicketPreview({ type, config }: { type:PrintTabId; config:any }) {
   const taxa      = config.showTaxaServico ? subtotal*0.10 : 0;
   const desconto  = config.showDesconto ? 2 : 0;
   const total     = subtotal + taxa - desconto;
-  const mono: React.CSSProperties = { fontFamily:'"Courier New",monospace', fontSize:12, lineHeight:1.6, color:'#3a3a1a' };
+  // Pequena = fonte B (~75%); Grande = altura dupla (mesma largura, letra esticada na vertical).
+  const fontSize = config.fontSize ?? 'normal';
+  const mono: React.CSSProperties = {
+    fontFamily:'"Courier New",monospace', color:'#3a3a1a',
+    ...(fontSize === 'small' ? { fontSize:10, lineHeight:1.6 }
+      : fontSize === 'large' ? { fontSize:12, lineHeight:3.2, transform:'scaleY(2)' }
+      : { fontSize:12, lineHeight:1.6 }),
+  };
   const row = (l:string, r:string, bold=false) => (
     <div style={{ ...mono, display:'flex', justifyContent:'space-between', fontWeight: bold ? 700 : 400 }}><span>{l}</span><span>{r}</span></div>
   );
@@ -227,7 +264,7 @@ function TicketPreview({ type, config }: { type:PrintTabId; config:any }) {
 
       {/* Final do papel: linhas em branco (altura de uma linha do ticket cada) + corte */}
       <div style={{ height: (Number.isFinite(Number(config.feedLines)) ? Number(config.feedLines) : 5) * 19 }} />
-      <div style={{ ...mono, fontSize:10, color:'#9a8f4a', textAlign:'center', borderTop:'1.5px dashed #9a8f4a', paddingTop:2 }}>
+      <div style={{ ...mono, fontSize:10, lineHeight:1.6, transform:'none', color:'#9a8f4a', textAlign:'center', borderTop:'1.5px dashed #9a8f4a', paddingTop:2 }}>
         {config.cutMode === 'none' ? 'sem corte — destacar aqui' : `✂ corte ${config.cutMode === 'full' ? 'total' : 'parcial'}`}
       </div>
     </div>

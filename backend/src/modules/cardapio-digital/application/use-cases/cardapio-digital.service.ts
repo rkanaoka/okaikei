@@ -24,6 +24,14 @@ function orderGroups(groups: any[], order: string[]): any[] {
   return [...ordered, ...rest];
 }
 
+/**
+ * Itens que o cliente vê/pede no cardápio digital: sem categoria ou com categoria marcada para
+ * aparecer (Admin › Cardápio › Categorias). Categoria oculta continua no Caixa normalmente.
+ */
+const VISIBLE_IN_DIGITAL_MENU = {
+  OR: [{ categoryId: null }, { menuCategory: { showInDigitalMenu: true } }],
+};
+
 /** Token da comanda = id UUID; outro formato iria ao Prisma e viraria erro 500. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -45,7 +53,7 @@ export class CardapioDigitalService {
     // GET /cardapio/images/:id e o navegador guarda por 1 ano (a URL muda quando a foto muda).
     const [items, categories] = await Promise.all([
       this.prisma.menuItem.findMany({
-        where: { available: true },
+        where: { available: true, ...VISIBLE_IN_DIGITAL_MENU },
         select: {
           id: true, name: true, description: true, price: true, category: true, categoryId: true,
           available: true, sortOrder: true, optionGroupOrder: true, updatedAt: true, chargeServiceFee: true,
@@ -53,7 +61,7 @@ export class CardapioDigitalService {
         },
         orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
       }),
-      this.prisma.menuCategory.findMany({ orderBy: { sortOrder: 'asc' } }),
+      this.prisma.menuCategory.findMany({ where: { showInDigitalMenu: true }, orderBy: { sortOrder: 'asc' } }),
     ]);
     // Quais itens têm foto e se ela é externa (http) — sem carregar o conteúdo das fotos embutidas
     const withPhoto = await this.prisma.menuItem.findMany({
@@ -75,7 +83,12 @@ export class CardapioDigitalService {
     return {
       // Vitrine do app (boas-vindas, ofertas, destaques, avaliações, favoritos) —
       // editada em Admin > Cardápio > Cardápio digital; só o que está ligado vem aqui.
-      settings: await this.settings.getPublic(items.map((i) => i.id)),
+      settings: {
+        ...(await this.settings.getPublic(items.map((i) => i.id))),
+        // Taxa de serviço sugerida no pagamento digital (null = desligada). Vai no cardápio para o
+        // app refletir o admin sem o cliente reescanear o QR (o acesso da mesa é gravado no aparelho).
+        serviceFeePercent: await this.paymentSettings.serviceFeePercent(),
+      },
       categories: categories.map((c) => ({
         id: c.id,
         name: c.name,
@@ -128,10 +141,14 @@ export class CardapioDigitalService {
   private async computeUnitPrice(menuItemId: string, selectedOptionIds?: string[]): Promise<{ menuItem: any; unitPrice: number }> {
     const menuItem = await this.prisma.menuItem.findUnique({
       where: { id: menuItemId },
-      include: OPTION_GROUPS_INCLUDE,
+      include: { ...OPTION_GROUPS_INCLUDE, menuCategory: { select: { showInDigitalMenu: true } } },
     });
     if (!menuItem) throw new BadRequestException(`Item ${menuItemId} não encontrado`);
     if (!menuItem.available) throw new BadRequestException(`Item "${menuItem.name}" não disponível`);
+    // Categoria oculta no cardápio digital: o item não pode ser pedido pelo app (só pelo Caixa)
+    if (menuItem.menuCategory && !menuItem.menuCategory.showInDigitalMenu) {
+      throw new BadRequestException(`Item "${menuItem.name}" não disponível no cardápio digital`);
+    }
 
     const base = Number(menuItem.price);
     if (!selectedOptionIds?.length) return { menuItem, unitPrice: base };

@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo, Fragment, useRef } from 'react';
 import { comandasApi } from '@/services/api';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
+import FiscalOrderActions from '@/components/FiscalOrderActions';
 import {
-  BRAND, fmtBRL, fmtDate, getSubtotal, getTotal, getSurcharge, getDiscount,
+  BRAND, fmtBRL, fmtDate, getSubtotal, getTotal, getSurcharge, getDiscount, hasNoItems,
   Card, PageHeader, TableHead,
   toSPDateStr, inDateRange, DateRangeFilter, getShiftLabel, peekAdminFocus, clearAdminFocus,
 } from './shared';
@@ -109,6 +110,9 @@ export default function Pedidos() {
                           ))}
                           {!(c.payments?.length) && <span style={{ color:'#ccc' }}>—</span>}
                         </div>
+                        {hasNoItems(c) && !!c.payments?.length && (
+                          <div style={{ fontSize:10, fontWeight:700, color:BRAND.red, marginTop:4 }}>⚠ Pago sem itens — conferir estorno</div>
+                        )}
                       </td>
                       <td style={{ padding:'10px 16px' }}>{c.closedByGarcom?.name ?? '—'}</td>
                       <td style={{ padding:'10px 16px', color:'#666' }}>{getShiftLabel(saleDate)}</td>
@@ -120,6 +124,7 @@ export default function Pedidos() {
                     {isOpen && (
                       <tr key={`${c.id}-detail`} style={{ borderBottom:'1px solid #f0f0f0' }}>
                         <td colSpan={10} style={{ padding:'0 16px 16px', background:'#FF6B2B08' }}>
+                          <FiscalOrderActions comandaId={c.id} hasItems={!hasNoItems(c)} />
                           <div style={{ background:'#fff', borderRadius:10, border:'1px solid #eee', overflow:'hidden' }}>
                             <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
                               <TableHead cols={['Item','Qtd.','Preço Unit.','Subtotal','Status']} />

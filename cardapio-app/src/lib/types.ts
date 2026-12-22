@@ -91,6 +91,8 @@ export interface MenuSettings {
   popular: { title: string; menuItemIds: string[] } | null;
   ratings: Record<string, { rating: number; reviews: number }> | null;
   favorites: boolean;
+  /** % da taxa de serviço sugerida no pagamento digital (null/ausente = desligada). */
+  serviceFeePercent?: number | null;
 }
 
 // ── Pagamento digital (Admin > Cardápio > Cardápio digital > Pagamento digital) ──

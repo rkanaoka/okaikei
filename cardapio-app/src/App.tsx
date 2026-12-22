@@ -82,7 +82,9 @@ function Shell() {
   // Taxa de serviço sugerida (só mesa com pagamento digital e taxa ligada no admin).
   // Vem marcada; o cliente pode desmarcar no carrinho. Só é cobrada se ele a viu marcada.
   const [serviceFeeChecked, setServiceFeeChecked] = useState(true);
-  const feePercent = qrTable?.digitalPayment && qrTable.serviceFeePercent ? qrTable.serviceFeePercent : null;
+  // % vem do cardápio (atualiza sozinho); o gravado na leitura do QR é só reserva enquanto o cardápio carrega
+  const menuFeePercent = menu.settings.serviceFeePercent !== undefined ? menu.settings.serviceFeePercent : qrTable?.serviceFeePercent;
+  const feePercent = qrTable?.digitalPayment && menuFeePercent ? menuFeePercent : null;
   const serviceFee: ServiceFeeView | undefined = feePercent
     ? {
         percent: feePercent,

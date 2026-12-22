@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { comandasApi } from '@/services/api';
-import { BRAND, fmtBRL, getSubtotal, getTotal, Card, PageHeader, Btn, TableHead } from './shared';
+import { BRAND, fmtBRL, getSubtotal, getTotal, Card, PageHeader, Btn, TableHead, hasNoItems, getSurcharge } from './shared';
 
 const WEEKDAY_LABELS = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 const MONTH_LABELS = [
@@ -9,9 +9,7 @@ const MONTH_LABELS = [
 ];
 
 function gorjetaValue(c: any) {
-  const sub = getSubtotal(c);
-  const v = parseFloat(c.surchargeValue) || 0;
-  return c.surchargeType === 'percent' ? sub * v / 100 : v;
+  return getSurcharge(c);
 }
 
 export default function AcertoGarcons() {
@@ -36,7 +34,7 @@ export default function AcertoGarcons() {
   }), [comandas, year, month]);
 
   const monthGorjetas = useMemo(() =>
-    monthComandas.filter(c => c.surchargeType || parseFloat(c.surchargeValue) > 0),
+    monthComandas.filter(c => !hasNoItems(c) && (c.surchargeType || parseFloat(c.surchargeValue) > 0)),
     [monthComandas]);
 
   // Contagem e valor de gorjetas por dia do mês

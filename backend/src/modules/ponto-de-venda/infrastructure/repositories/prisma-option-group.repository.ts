@@ -5,7 +5,7 @@ import { uuidv7 } from 'uuidv7';
 
 const WITH_ITEMS = {
   options:   { orderBy: [{ sortOrder: 'asc' as const }, { name: 'asc' as const }] },
-  menuItems: { select: { id: true, name: true } },
+  menuItems: { where: { deletedAt: null }, select: { id: true, name: true } },
 };
 
 @Injectable()

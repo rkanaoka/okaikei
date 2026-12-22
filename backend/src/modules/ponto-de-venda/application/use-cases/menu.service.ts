@@ -78,6 +78,7 @@ export class MenuService {
     optionGroupIds: string[];
   }>) {
     const current = await this.findOne(id);
+    if (current.deletedAt) throw new NotFoundException(`Item ${id} foi excluído`);
     // Só reprocessa a foto quando ela muda (salvar o item de novo não recomprime a imagem)
     if (dto.imageUrl !== undefined && dto.imageUrl !== current.imageUrl) {
       dto = { ...dto, imageUrl: await this.images.normalizeMenuPhoto(dto.imageUrl) };
@@ -90,9 +91,9 @@ export class MenuService {
 
   async remove(id: string) {
     await this.findOne(id);
-    const item = await this.repo.deactivateItem(id);
+    const item = await this.repo.deleteItem(id);
     await this.redis.invalidateMenu();
-    await this.sync.enqueue('menu.item_deactivated', 'MenuItem', id, { id });
+    await this.sync.enqueue('menu.item_deleted', 'MenuItem', id, { id });
     return item;
   }
 
@@ -100,18 +101,25 @@ export class MenuService {
     return this.repo.findAllCategories();
   }
 
-  async createCategory(dto: { name: string; sortOrder?: number }) {
+  async createCategory(dto: { name: string; sortOrder?: number; showInDigitalMenu?: boolean }) {
     if (!dto.name?.trim()) throw new BadRequestException('Nome da categoria é obrigatório');
-    const category = await this.repo.createCategory({ id: uuidv7(), name: dto.name.trim(), sortOrder: dto.sortOrder ?? 0 });
+    const category = await this.repo.createCategory({
+      id: uuidv7(), name: dto.name.trim(), sortOrder: dto.sortOrder ?? 0,
+      showInDigitalMenu: dto.showInDigitalMenu !== false,
+    });
     await this.redis.invalidateMenu();
     return category;
   }
 
-  async updateCategory(id: string, dto: Partial<{ name: string; sortOrder: number }>) {
+  async updateCategory(id: string, dto: Partial<{ name: string; sortOrder: number; showInDigitalMenu: boolean }>) {
     const cat = await this.repo.findCategoryById(id);
     if (!cat) throw new NotFoundException('Categoria não encontrada');
     if (dto.name !== undefined && !dto.name.trim()) throw new BadRequestException('Nome da categoria é obrigatório');
-    const updated = await this.repo.updateCategory(id, { ...dto, name: dto.name?.trim() });
+    const updated = await this.repo.updateCategory(id, {
+      name:      dto.name?.trim(),
+      sortOrder: dto.sortOrder,
+      ...(dto.showInDigitalMenu !== undefined ? { showInDigitalMenu: dto.showInDigitalMenu === true } : {}),
+    });
     await this.redis.invalidateMenu();
     return updated;
   }

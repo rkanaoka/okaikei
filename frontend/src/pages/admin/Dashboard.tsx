@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { comandasApi } from '@/services/api';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
-import { BRAND, fmtBRL, fmtDate, todayStart, getSubtotal, getTotal, Card, PageHeader, Btn, TableHead } from './shared';
+import { BRAND, fmtBRL, fmtDate, todayStart, getSubtotal, getTotal, Card, PageHeader, Btn, TableHead, hasNoItems } from './shared';
 
 export default function Dashboard() {
   const { labelOf, colorOf } = usePaymentMethods();
@@ -24,7 +24,7 @@ export default function Dashboard() {
 
   const payByMethod: Record<string,number> = {};
   for (const c of closed)
-    for (const p of (c.payments ?? []))
+    for (const p of (hasNoItems(c) ? [] : c.payments ?? []))
       payByMethod[p.method] = (payByMethod[p.method] ?? 0) + parseFloat(p.amount);
 
   const itemMap: Record<string,{ name:string; qty:number; total:number }> = {};

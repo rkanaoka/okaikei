@@ -3,6 +3,7 @@ import { PRINTER_REPOSITORY_PORT, PrinterRepositoryPort } from '@/modules/ponto-
 import { ESC_POS_CLIENT_PORT, EscPosClientPort }          from '@/modules/ponto-de-venda/application/contracts/esc-pos-client.port';
 import {
   TemplateType, DEFAULT_CONFIGS, DEFAULT_ENABLED, isTemplateType, DEFAULT_FEED_LINES, MAX_FEED_LINES,
+  FontSize, FONT_SIZES, DEFAULT_FONT_SIZE,
 } from '@/modules/ponto-de-venda/application/use-cases/print-template-defaults';
 import { PrintTemplatesService } from '@/modules/ponto-de-venda/application/use-cases/print-templates.service';
 import { OptionGroupsService } from '@/modules/ponto-de-venda/application/use-cases/option-groups.service';
@@ -31,6 +32,15 @@ const CMD = {
 
 function txt(s: string)          { return Buffer.from(s, 'latin1'); }
 
+/** ESC ! n do corpo do ticket: bit 0 = fonte B, bit 4 = altura dupla (largura em colunas inalterada). */
+const BODY_SIZE_MODE: Record<FontSize, number> = { small: 0x01, normal: 0x00, large: 0x10 };
+
+/** Tamanho da letra do corpo conforme o modelo (fontSize); valor desconhecido → normal. */
+export function bodySize(cfg: Record<string, any> | undefined): Buffer {
+  const size: FontSize = (FONT_SIZES as readonly string[]).includes(cfg?.fontSize) ? cfg!.fontSize : DEFAULT_FONT_SIZE;
+  return Buffer.from([ESC, 0x21, BODY_SIZE_MODE[size]]);
+}
+
 /**
  * Final do ticket conforme o modelo: N linhas em branco (feedLines) e o corte (cutMode
  * 'partial' | 'full' | 'none'). Sem corte, o papel avança do mesmo jeito para destacar à mão.
@@ -38,7 +48,8 @@ function txt(s: string)          { return Buffer.from(s, 'latin1'); }
 export function ticketEnding(cfg: Record<string, any> | undefined): Buffer {
   const raw = Number(cfg?.feedLines);
   const n = Number.isFinite(raw) ? Math.min(MAX_FEED_LINES, Math.max(0, Math.round(raw))) : DEFAULT_FEED_LINES;
-  const parts: Buffer[] = Array.from({ length: n }, () => CMD.LF);
+  // Volta ao tamanho normal antes do avanço: com altura dupla cada linha em branco avançaria mais.
+  const parts: Buffer[] = [CMD.NORMAL_SIZE, ...Array.from({ length: n }, () => CMD.LF)];
   if (cfg?.cutMode !== 'none') parts.push(cfg?.cutMode === 'full' ? CMD.CUT_FULL : CMD.CUT_PARTIAL);
   return Buffer.concat(parts);
 }
@@ -319,15 +330,16 @@ export class PrintingService {
     const area = category.toUpperCase();
     const now  = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     // Reenvio: faixa em destaque (letra dupla, fundo preto) para a cozinha/bar não preparar em dobro sem querer
+    const body = bodySize(cfg);
     const reprintBanner = [
       CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_SIZE, CMD.REVERSE_ON,
-      txt(` REENVIO \n`), CMD.REVERSE_OFF, CMD.NORMAL_SIZE, CMD.BOLD_OFF,
+      txt(` REENVIO \n`), CMD.REVERSE_OFF, body, CMD.BOLD_OFF,
     ];
     const parts: Buffer[] = [
       CMD.INIT,
       ...(reprint ? [...reprintBanner, txt(`*** ITEM JA ENVIADO ANTES ***\n`), CMD.LF] : []),
       CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
-      txt(`BODOGAMI\n`), CMD.NORMAL_SIZE, CMD.BOLD_OFF,
+      txt(`BODOGAMI\n`), body, CMD.BOLD_OFF,
       txt(`${area}\n`), line('='),
       CMD.ALIGN_LEFT,
       CMD.BOLD_ON, txt(`Mesa: ${comanda.table?.label ?? '-'}\n`), CMD.BOLD_OFF,
@@ -366,7 +378,7 @@ export class PrintingService {
     const subtotal = items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0);
     const parts: Buffer[] = [
       CMD.INIT, CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
-      txt(`${cfg.storeName || 'BODOGAMI'}\n`), CMD.NORMAL_SIZE, CMD.BOLD_OFF,
+      txt(`${cfg.storeName || 'BODOGAMI'}\n`), bodySize(cfg), CMD.BOLD_OFF,
     ];
     if (cfg.headerText) parts.push(txt(`${cfg.headerText}\n`));
     if (cfg.showEndereco && cfg.endereco) parts.push(txt(`${cfg.endereco}\n`));
@@ -408,7 +420,7 @@ export class PrintingService {
   private buildFiscalTicket(comanda: any, payments: any[], total: number, cfg: Record<string, any>): Buffer {
     const now = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     const parts: Buffer[] = [
-      CMD.INIT, CMD.ALIGN_CENTER, CMD.BOLD_ON,
+      CMD.INIT, bodySize(cfg), CMD.ALIGN_CENTER, CMD.BOLD_ON,
       txt(`${cfg.razaoSocial || 'Bodogami Ltda'}\n`), CMD.BOLD_OFF,
       txt(`CNPJ: ${cfg.cnpj || ''}\n`),
     ];
@@ -435,7 +447,7 @@ export class PrintingService {
     if (dv > 0 && comanda.discountType)  total -= comanda.discountType  === 'percent' ? subtotal * dv / 100 : dv;
     const parts: Buffer[] = [
       CMD.INIT, CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
-      txt(`BODOGAMI\n`), CMD.NORMAL_SIZE, CMD.BOLD_OFF,
+      txt(`BODOGAMI\n`), bodySize(endCfg), CMD.BOLD_OFF,
       txt(`RESUMO PARA CONFERENCIA\n`), line('='), CMD.ALIGN_LEFT,
       txt(`Mesa: ${comanda.table?.label ?? '-'}\n`),
     ];
@@ -469,7 +481,7 @@ export class PrintingService {
     const now = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     const parts: Buffer[] = [
       CMD.INIT, CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT,
-      txt(`BODOGAMI\n`), CMD.NORMAL_SIZE, CMD.BOLD_OFF,
+      txt(`BODOGAMI\n`), bodySize(endCfg), CMD.BOLD_OFF,
       txt(`COMPROVANTE DE JUNCAO\n`), line('='), CMD.ALIGN_LEFT,
       txt(`Mesa: ${table?.label ?? '-'}\n`), txt(`${now}\n`), line('-'),
     ];

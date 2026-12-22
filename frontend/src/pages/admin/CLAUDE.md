@@ -10,7 +10,8 @@ montado pelo shell `Admin.tsx` via roteamento interno (sidebar).
 | `shared.tsx`             | Componentes e tipos compartilhados (BRAND, Card, Btn, etc.) |
 | `Dashboard.tsx`          | KPIs do dia, pagamentos, histórico                |
 | `Cardapio.tsx`           | CRUD de itens do cardápio                         |
-| `Categorias.tsx`         | Gestão de categorias                              |
+| `Categorias.tsx`         | Gestão de categorias (abas Categorias / Modelos de cardápio) |
+| `ModelosCardapio.tsx`    | Aba "Modelos de cardápio": conjuntos de categorias visíveis no cardápio digital; aplicar |
 | `CardapioOpcoes.tsx`     | Grupos de opções (adicionais)                     |
 | `CardapioDigital.tsx`    | Cardapio-app: abas "Vitrine" (boas-vindas, ofertas, destaques, avaliações, favoritos) e "Pagamento digital" |
 | `CardapioDigitalPagamento.tsx` | Aba "Pagamento digital": mesas que pagam antes de enviar, integração (Stripe), chaves, webhook, histórico |
@@ -33,6 +34,12 @@ montado pelo shell `Admin.tsx` via roteamento interno (sidebar).
 | `fiscalOptions.ts`       | Listas de códigos fiscais (CST/CSOSN, origem, modalidades) |
 | `FiscalItens.tsx`        | Fiscal: classificação dos produtos (modelo ou manual, aplicação em lote) + alertas |
 | `FiscalNotas.tsx`        | Fiscal: notas emitidas, cancelar, inutilizar, e-mail |
+
+## Totais de uma comanda (`shared.tsx`)
+Usar sempre `getSubtotal`/`getSurcharge`/`getDiscount`/`getTotal` — não somar `payments` na mão.
+Comanda sem itens (`hasNoItems`: todos cancelados) vale **zero** em todos eles, mesmo que exista pagamento
+registrado (pedido pago antes no cardápio digital e cancelado). Os `Payment` não são apagados: o estorno é
+feito na operadora, e a tela Pedidos sinaliza "Pago sem itens — conferir estorno".
 
 ## Convenções
 - Importar sempre de `./shared` para componentes e constantes comuns

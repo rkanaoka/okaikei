@@ -87,7 +87,7 @@ export class CardapioDigitalSettingsService {
   }
 
   private async menuItems(): Promise<MenuItemLite[]> {
-    return this.prisma.menuItem.findMany({ select: { id: true, name: true, sortOrder: true } });
+    return this.prisma.menuItem.findMany({ where: { deletedAt: null }, select: { id: true, name: true, sortOrder: true } });
   }
 
   async get(): Promise<DigitalMenuSettings> {
@@ -112,6 +112,7 @@ export class CardapioDigitalSettingsService {
     const [settings, items] = await Promise.all([
       this.get(),
       this.prisma.menuItem.findMany({
+        where:  { deletedAt: null },
         select: { id: true, name: true, price: true, available: true, sortOrder: true, menuCategory: { select: { name: true } } },
         orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
       }),

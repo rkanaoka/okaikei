@@ -61,8 +61,17 @@ export const menuApi = {
 
   categories: {
     list:   () => http.get('/menu/categories'),
-    create: (d: { name: string; sortOrder?: number }) => http.post('/menu/categories', d),
-    update: (id: string, d: { name?: string; sortOrder?: number }) => http.put(`/menu/categories/${id}`, d),
+    create: (d: { name: string; sortOrder?: number; showInDigitalMenu?: boolean }) => http.post('/menu/categories', d),
+    update: (id: string, d: { name?: string; sortOrder?: number; showInDigitalMenu?: boolean }) => http.put(`/menu/categories/${id}`, d),
+  },
+
+  /** Modelos de cardápio: categorias visíveis no cardápio digital. id 'default' = todas (fixo, só aplicar). */
+  templates: {
+    list:   () => http.get('/menu/templates'),
+    create: (d: { name: string; visibleCategoryIds: string[] }) => http.post('/menu/templates', d),
+    update: (id: string, d: { name?: string; visibleCategoryIds?: string[] }) => http.put(`/menu/templates/${id}`, d),
+    remove: (id: string) => http.delete(`/menu/templates/${id}`),
+    apply:  (id: string) => http.post(`/menu/templates/${id}/apply`, {}),
   },
 };
 
@@ -596,7 +605,7 @@ export const fiscalApi = {
   lookupCfop: (q: string) => http.get('/fiscal/lookup/cfop', { params: { q } }) as unknown as Promise<{ items: FiscalLookupItem[]; total: number }>,
   lookupCest: (q: string, ncm?: string) =>
     http.get('/fiscal/lookup/cest', { params: { q, ...(ncm ? { ncm } : {}) } }) as unknown as Promise<{ items: FiscalLookupItem[]; total: number }>,
-  status:   () => http.get('/fiscal/status') as unknown as Promise<{ enabled: boolean }>,
+  status:   () => http.get('/fiscal/status') as unknown as Promise<{ enabled: boolean; ambiente: 'homologacao' | 'producao' }>,
   overview: () => http.get('/fiscal/settings') as unknown as Promise<FiscalOverview>,
   /** Valida o token do ambiente salvo junto à Focus NFe (não emite nada). */
   testConnection: () => http.post('/fiscal/test-connection', {}, { timeout: 30_000 }) as unknown as Promise<{ ok: boolean; mensagem: string; ambiente: string; baseUrl: string; httpStatus: number | null }>,
