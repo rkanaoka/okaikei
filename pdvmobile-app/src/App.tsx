@@ -6,6 +6,7 @@ import LoginPage from './pages/LoginPage';
 import ComandasPage from './pages/ComandasPage';
 import ComandaPage from './pages/ComandaPage';
 import CheckoutPage from './pages/CheckoutPage';
+import CardapioPage from './pages/CardapioPage';
 
 export default function App() {
   const { session } = useSession();
@@ -16,6 +17,7 @@ export default function App() {
         <Route path="/" element={<ComandasPage />} />
         <Route path="/comanda/:id" element={<ComandaPage />} />
         <Route path="/comanda/:id/fechar" element={<CheckoutPage />} />
+        <Route path="/cardapio" element={session.user.canEditMenu ? <CardapioPage /> : <Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>

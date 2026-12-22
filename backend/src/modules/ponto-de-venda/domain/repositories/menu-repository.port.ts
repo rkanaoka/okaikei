@@ -4,6 +4,8 @@ export interface MenuRepositoryPort {
   // Itens
   findAllItems(filter?: { available?: boolean }): Promise<any[]>;
   findItemById(id: string): Promise<any | null>;
+  /** Itens não excluídos, só campos leves (sem foto/opções) — editor do cardápio no pdvmobile. */
+  findItemsLite(): Promise<Array<{ id: string; name: string; price: any; available: boolean; categoryId: string | null; sortOrder: number }>>;
   createItem(data: {
     id: string; name: string; description?: string; price: number;
     category: string; subcategory?: string; sortOrder?: number;

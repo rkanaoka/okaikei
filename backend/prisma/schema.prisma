@@ -914,10 +914,11 @@ model PdvMobileOperation {
   id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   userId     String   @map("user_id") @db.Uuid
   userName   String   @map("user_name") @db.VarChar(100)
-  garcomId   String   @map("garcom_id") @db.Uuid
-  garcomName String   @map("garcom_name") @db.VarChar(100)
-  action     String   @db.VarChar(30) // CLOSE | CHANGE_TABLE | MERGE | PRINT_SUMMARY | REMOVE_SERVICE_FEE | APPLY_VOUCHER | APPLY_PARTNERSHIP
-  comandaId  String   @map("comanda_id") @db.Uuid
+  // garçom e comanda ficam vazios nas edições do cardápio (MENU_*), que não pedem código de garçom
+  garcomId   String?  @map("garcom_id") @db.Uuid
+  garcomName String?  @map("garcom_name") @db.VarChar(100)
+  action     String   @db.VarChar(30) // CLOSE | CHANGE_TABLE | MERGE | PRINT_SUMMARY | REMOVE_SERVICE_FEE | APPLY_VOUCHER | APPLY_PARTNERSHIP | MENU_ITEM | MENU_CATEGORY | MENU_TEMPLATE
+  comandaId  String?  @map("comanda_id") @db.Uuid
   detail     Json?
   createdAt  DateTime @default(now()) @map("created_at")
 

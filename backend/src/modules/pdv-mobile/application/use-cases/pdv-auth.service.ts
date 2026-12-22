@@ -8,8 +8,10 @@ import { AttemptLimiter } from '@/modules/pdv-mobile/application/use-cases/attem
 export const PDV_SESSION_MINUTES = 60;
 /** Permissão exigida (Admin › Configurações › Usuários). ADMIN sempre tem. */
 export const PDV_PERMISSION = 'pdvmobile';
+/** Aba "Cardápio" do app (itens, categorias, modelos). Soma-se a PDV_PERMISSION. ADMIN sempre tem. */
+export const PDV_MENU_PERMISSION = 'pdvmobile-cardapio';
 
-export interface PdvUser { id: string; name: string; email: string; role: string }
+export interface PdvUser { id: string; name: string; email: string; role: string; canEditMenu: boolean }
 
 /**
  * Autenticação do pdvmobile-app com os MESMOS usuários do servidor local (usuário/senha do Admin ou
@@ -67,7 +69,12 @@ export class PdvAuthService {
     }
   }
 
-  private toPublic(u: PdvUser) { return { id: u.id, name: u.name, email: u.email, role: u.role }; }
+  private toPublic(u: { id: string; name: string; email: string; role: string; permissions: string[] }): PdvUser {
+    return {
+      id: u.id, name: u.name, email: u.email, role: u.role,
+      canEditMenu: u.role === 'ADMIN' || u.permissions.includes(PDV_MENU_PERMISSION),
+    };
+  }
 
   /** Valida o token e relê o usuário no banco (desativar ou tirar a permissão derruba o acesso na hora). */
   async verifySession(token: string): Promise<PdvUser & { expiresAt: string }> {

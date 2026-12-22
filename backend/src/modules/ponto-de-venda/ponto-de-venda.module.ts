@@ -131,6 +131,7 @@ import { PaymentMethodsController } from '@/runtimes/api/controllers/payment-met
   ],
   exports: [
     MenuService,
+    MenuTemplatesService,
     OptionGroupsService,
     OrdersService,
     TablesService,

@@ -36,8 +36,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => { setUnauthorizedHandler((m) => logout(m)); }, [logout]);
 
-  // Confirma no servidor que a sessão guardada ainda vale (usuário desativado, etc.)
-  useEffect(() => { if (readSession()) api.me().catch(() => {}); }, []);
+  // Confirma no servidor que a sessão guardada ainda vale (usuário desativado, etc.) e atualiza as
+  // permissões do usuário (ex.: "PDV Mobile – Cardápio" concedida depois do login)
+  useEffect(() => {
+    if (!readSession()) return;
+    api.me().then((me) => {
+      const s = readSession();
+      if (!s) return;
+      const next = { ...s, user: { ...s.user, canEditMenu: !!me.canEditMenu } };
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify(next)); } catch { /* segue só em memória */ }
+      setSession(next);
+    }).catch(() => {});
+  }, []);
 
   // Expiração fixa de 60 min: confere a cada segundo (e ao voltar para a aba)
   useEffect(() => {

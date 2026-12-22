@@ -33,6 +33,21 @@ export function Chip({ children, color = '#6B6B6B', bg = '#F1F1F1' }: { children
   return <span style={{ fontSize: 11, fontWeight: 600, color, background: bg, borderRadius: RADIUS.pill, padding: '4px 10px', whiteSpace: 'nowrap' }}>{children}</span>;
 }
 
+/** Chave liga/desliga com alvo de toque ≥ 40 px. */
+export function Switch({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
+      onClick={(e) => { e.stopPropagation(); onChange(!checked); }}
+      style={{ background: 'none', border: 'none', padding: '8px 0 8px 8px', cursor: disabled ? 'default' : 'pointer', flexShrink: 0, opacity: disabled ? .5 : 1 }}>
+      <span style={{ display: 'block', width: 46, height: 26, borderRadius: RADIUS.pill, position: 'relative',
+        background: checked ? C.success : '#D6D6D6', transition: 'background .15s' }}>
+        <span style={{ position: 'absolute', top: 3, left: checked ? 23 : 3, width: 20, height: 20, borderRadius: '50%',
+          background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,.25)', transition: 'left .15s' }} />
+      </span>
+    </button>
+  );
+}
+
 export function ErrorBox({ children }: { children: React.ReactNode }) {
   if (!children) return null;
   return <div role="alert" style={{ background: '#FDECEC', color: C.danger, borderRadius: RADIUS.md, padding: '10px 14px', fontSize: 13, fontWeight: 500 }}>{children}</div>;

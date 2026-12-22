@@ -4,7 +4,8 @@ import axios, { AxiosError } from 'axios';
 
 export const SESSION_KEY = 'bdg_pdv_session';
 
-export interface User { id: string; name: string; email: string; role: string }
+/** canEditMenu: permissão 'PDV Mobile – Cardápio' (ou ADMIN) — libera a aba Cardápio. */
+export interface User { id: string; name: string; email: string; role: string; canEditMenu?: boolean }
 export interface Session { token: string; expiresAt: string; user: User }
 
 export interface TableInfo { id: string; label: string; type: 'MESA' | 'BALCAO' | 'MESA_EXTERNA'; number: number; status?: string }
@@ -38,6 +39,12 @@ export interface CloseRequest extends Adjustments {
   payments: Array<{ method: string; amount: number }>;
   printReceipt: boolean;
 }
+
+// Aba Cardápio
+export interface MenuCategory { id: string; name: string; showInDigitalMenu: boolean }
+export interface MenuItemLite { id: string; name: string; price: number; available: boolean; categoryId: string | null }
+export interface MenuTemplate { id: string; name: string; isDefault: boolean; visibleCategoryIds: string[] }
+export interface MenuData { categories: MenuCategory[]; items: MenuItemLite[]; templates: MenuTemplate[] }
 
 export class ApiError extends Error {
   constructor(message: string, public status: number | null) { super(message); }
@@ -102,4 +109,9 @@ export const api = {
   changeTable: (id: string, garcomCode: string, tableId: string) => post<Comanda>(`/comandas/${id}/table`, { garcomCode, tableId }),
   merge: (id: string, garcomCode: string, sourceIds: string[]) => post<Comanda>(`/comandas/${id}/merge`, { garcomCode, sourceIds }),
   printSummary: (id: string, garcomCode: string) => post<{ ok: true }>(`/comandas/${id}/print-summary`, { garcomCode }),
+
+  menu: () => get<MenuData>('/menu'),
+  setItemAvailable: (id: string, available: boolean) => post<{ ok: true }>(`/menu/items/${id}/available`, { available }),
+  setCategoryVisible: (id: string, visible: boolean) => post<{ ok: true }>(`/menu/categories/${id}/visible`, { visible }),
+  applyTemplate: (id: string) => post<{ ok: true; visibleCategoryIds: string[] }>(`/menu/templates/${id}/apply`, {}),
 };

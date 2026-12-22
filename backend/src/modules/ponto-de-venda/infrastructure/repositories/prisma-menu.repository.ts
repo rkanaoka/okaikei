@@ -22,6 +22,14 @@ export class PrismaMenuRepository implements MenuRepositoryPort {
     });
   }
 
+  async findItemsLite() {
+    return this.prisma.menuItem.findMany({
+      where:   { deletedAt: null },
+      select:  { id: true, name: true, price: true, available: true, categoryId: true, sortOrder: true },
+      orderBy: [{ menuCategory: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { name: 'asc' }],
+    });
+  }
+
   async findItemById(id: string) {
     return this.prisma.menuItem.findUnique({
       where:   { id },

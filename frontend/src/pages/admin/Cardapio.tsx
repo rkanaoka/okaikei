@@ -243,11 +243,16 @@ export default function Cardapio() {
       {/* Category pills */}
       <div style={{ display:'flex', gap:8, marginBottom:20, flexWrap:'wrap' }}>
         {[{ id:'all', name:'Todos' }, ...categories, { id:'none', name:'Sem categoria' }].map((cat:any) => (
-          <button key={cat.id} onClick={() => setCat(cat.id)} style={{
+          <button key={cat.id} onClick={() => setCat(cat.id)}
+            // Categoria oculta no cardápio digital (Categorias › "Cardápio digital"): pílula esmaecida
+            title={cat.showInDigitalMenu === false ? 'Oculta no cardápio digital (continua no Caixa)' : undefined}
+            style={{
             padding:'6px 16px', borderRadius:20, border:'none', fontWeight:700,
             fontSize:13, cursor:'pointer',
             background: catFilter===cat.id ? BRAND.navy : '#ebebeb',
             color:       catFilter===cat.id ? '#fff' : '#555',
+            opacity:     cat.showInDigitalMenu === false ? 0.4 : 1,
+            transition:  'opacity .15s',
           }}>
             {cat.name}
           </button>
@@ -514,9 +519,12 @@ export default function Cardapio() {
                     Nenhum item encontrado
                   </td></tr>
                 )}
-                {filtered.map(item => (
-                  <tr key={item.id} style={{ borderBottom:'1px solid #f5f5f5' }}>
-                    <td style={{ padding:'12px 16px' }}>
+                {filtered.map(item => {
+                  // Indisponível: nome, categoria, impressão e preço esmaecidos; checkbox e ações seguem nítidos
+                  const fade: React.CSSProperties = { opacity: item.available ? 1 : 0.4, transition:'opacity .15s' };
+                  return (
+                  <tr key={item.id} style={{ borderBottom:'1px solid #f5f5f5', background: item.available ? undefined : '#fafafa' }}>
+                    <td style={{ padding:'12px 16px', ...fade }}>
                       <div style={{ display:'flex', alignItems:'center', gap:10 }}>
                         <div style={{ width:36, height:36, borderRadius:6, overflow:'hidden', background:'#f4f6f8',
                           border:'1px solid #eee', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
@@ -530,13 +538,13 @@ export default function Cardapio() {
                         </div>
                       </div>
                     </td>
-                    <td style={{ padding:'12px 16px' }}>
+                    <td style={{ padding:'12px 16px', ...fade }}>
                       <span style={{ background:'#f0f2f5', borderRadius:4, padding:'3px 10px',
                         fontSize:11, fontWeight:700, color:'#555' }}>
                         {item.menuCategory?.name ?? 'Sem categoria'}
                       </span>
                     </td>
-                    <td style={{ padding:'12px 16px' }}>
+                    <td style={{ padding:'12px 16px', ...fade }}>
                       <div style={{ display:'flex', gap:4, flexWrap:'wrap' }}>
                         {(item.printCategories?.length ? item.printCategories : [item.category]).map((c:string) => (
                           <span key={c} style={{ background:'#eef2ff', borderRadius:4, padding:'2px 8px', fontSize:10, fontWeight:700, color:'#5c6bc0' }}>
@@ -545,7 +553,7 @@ export default function Cardapio() {
                         ))}
                       </div>
                     </td>
-                    <td style={{ padding:'12px 16px', fontWeight:800, color:BRAND.green }}>{fmtBRL(item.price)}</td>
+                    <td style={{ padding:'12px 16px', fontWeight:800, color:BRAND.green, ...fade }}>{fmtBRL(item.price)}</td>
                     <td style={{ padding:'12px 16px' }}>
                       <label style={{ display:'flex', alignItems:'center', gap:8, cursor:'pointer' }}>
                         <input type="checkbox" checked={item.available} onChange={() => toggleAvailable(item)} />
@@ -563,7 +571,8 @@ export default function Cardapio() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </Card>

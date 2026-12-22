@@ -6,6 +6,7 @@ import { APP_MAX_WIDTH, C, money, RADIUS, iconButton } from '../theme';
 import TopBar from '../components/TopBar';
 import { card, Chip, Empty, ErrorBox, inputStyle } from '../components/ui';
 import { IconRefresh } from '../components/Icons';
+import MainTabs from '../components/MainTabs';
 
 const POLL = 10_000;
 const FILTERS: Array<[string, string]> = [['', 'Todas'], ['MESA', 'Mesas'], ['BALCAO', 'Balcão'], ['MESA_EXTERNA', 'Externas']];
@@ -42,6 +43,7 @@ export default function ComandasPage() {
     <>
       <TopBar title="Comandas abertas" subtitle={rows ? `${rows.length} em aberto` : undefined}
         action={<button type="button" aria-label="Atualizar" style={{ ...iconButton, opacity: busy ? .5 : 1 }} onClick={load}><IconRefresh /></button>} />
+      <MainTabs />
       <main style={{ maxWidth: APP_MAX_WIDTH, margin: '0 auto', padding: '8px 16px 32px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <input type="search" style={inputStyle} placeholder="Buscar mesa, cliente ou nº da comanda" aria-label="Buscar comanda" value={q} onChange={(e) => setQ(e.target.value)} />
         <div style={{ display: 'flex', gap: 8, overflowX: 'auto' }}>

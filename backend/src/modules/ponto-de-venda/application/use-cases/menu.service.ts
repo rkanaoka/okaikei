@@ -50,6 +50,12 @@ export class MenuService {
     return visible;
   }
 
+  /** Lista leve (sem fotos/opções) para editores de disponibilidade (pdvmobile). */
+  async listLite() {
+    const items = await this.repo.findItemsLite();
+    return items.map((i) => ({ ...i, price: Number(i.price) }));
+  }
+
   async findOne(id: string) {
     const item = await this.repo.findItemById(id);
     if (!item) throw new NotFoundException(`Item ${id} não encontrado`);

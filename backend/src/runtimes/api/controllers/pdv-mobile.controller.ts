@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Req, UseGuards } from '@n
 import { ApiKeyGuard } from '@/modules/cardapio-digital/guards/api-key.guard';
 import { PdvAuthService } from '@/modules/pdv-mobile/application/use-cases/pdv-auth.service';
 import { PdvOperationsService } from '@/modules/pdv-mobile/application/use-cases/pdv-operations.service';
+import { PdvMenuService } from '@/modules/pdv-mobile/application/use-cases/pdv-menu.service';
 import { PdvSessionGuard } from '@/modules/pdv-mobile/infrastructure/guards/pdv-session.guard';
 
 /** IP do cliente final repassado pelo nginx do pdvmobile-app (confiável porque a chamada já exige a x-api-key). */
@@ -15,7 +16,11 @@ const clientIp = (req: any): string => String(req.headers['x-real-ip'] ?? req.ip
 @Controller('pdv-mobile')
 @UseGuards(ApiKeyGuard)
 export class PdvMobileController {
-  constructor(private readonly auth: PdvAuthService, private readonly pdv: PdvOperationsService) {}
+  constructor(
+    private readonly auth: PdvAuthService,
+    private readonly pdv: PdvOperationsService,
+    private readonly menu: PdvMenuService,
+  ) {}
 
   // ── Sessão ───────────────────────────────────────────────────────────────
   @Post('auth/login')
@@ -34,6 +39,34 @@ export class PdvMobileController {
   @UseGuards(PdvSessionGuard)
   me(@Req() req: any) {
     return req.pdvUser;
+  }
+
+  // ── Cardápio (permissão 'pdvmobile-cardapio'; sem código de garçom) ───────
+  @Get('menu')
+  @UseGuards(PdvSessionGuard)
+  getMenu(@Req() req: any) {
+    return this.menu.get(req.pdvUser);
+  }
+
+  @Post('menu/items/:id/available')
+  @HttpCode(200)
+  @UseGuards(PdvSessionGuard)
+  setItemAvailable(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.menu.setItemAvailable(req.pdvUser, id, body);
+  }
+
+  @Post('menu/categories/:id/visible')
+  @HttpCode(200)
+  @UseGuards(PdvSessionGuard)
+  setCategoryVisible(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.menu.setCategoryVisible(req.pdvUser, id, body);
+  }
+
+  @Post('menu/templates/:id/apply')
+  @HttpCode(200)
+  @UseGuards(PdvSessionGuard)
+  applyTemplate(@Param('id') id: string, @Req() req: any) {
+    return this.menu.applyTemplate(req.pdvUser, id);
   }
 
   // ── Consultas ────────────────────────────────────────────────────────────
