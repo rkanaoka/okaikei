@@ -6,7 +6,7 @@ Componentes reutilizáveis entre páginas (não são rotas).
 ## Arquivos existentes
 | Arquivo                | Uso                                                        |
 |-------------------------|-------------------------------------------------------------|
-| `CashRegisterMenu.tsx`  | Menu/modais de abertura, movimentação e fechamento de caixa |
+| `CashRegisterMenu.tsx`  | Menu/modais de abertura, movimentação e fechamento de caixa (`onSummary` entrega o resumo do caixa aberto ao Painel) |
 | `CurrencyInput.tsx`     | Campo padrão para digitar valores em R$                     |
 | `FiscalNfcePanel.tsx`   | Emitir/consultar/imprimir NFC-e de uma comanda fechada (Caixa); some com o fiscal desligado |
 | `FiscalOrderActions.tsx` | Documento fiscal na visualização do pedido (Admin › Relatórios › Pedidos): gerar NFC-e, imprimir, detalhes/retornos, cupons da venda, e-mail e cancelamento (cancelar e histórico exigem permissão `fiscal`); some com o fiscal desligado |

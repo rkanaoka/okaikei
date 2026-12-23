@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { comandasApi, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi, printApi } from '@/services/api';
+import { comandasApi, authApi, AUTH_TOKEN_KEY, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi, printApi } from '@/services/api';
 import CurrencyInput from '@/components/CurrencyInput';
 import MenuItemPicker from '@/components/MenuItemPicker';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
@@ -169,6 +169,12 @@ export default function Caixa() {
   const [cancelGarcomLookupLoading, setCancelGarcomLookupLoading] = useState(false);
   const [cancelling, setCancelling]         = useState(false);
   const [cancelError, setCancelError]       = useState('');
+  // Item pago online: valor a devolver e quem autoriza (administrador)
+  const [refundQuote, setRefundQuote]   = useState<{ amount: number; serviceFee: number } | null>(null);
+  const [refundAdmin, setRefundAdmin]   = useState<string | null>(null); // nome, se o admin já está logado
+  const [adminUser, setAdminUser]       = useState('admin');
+  const [adminPass, setAdminPass]       = useState('');
+  const [refundNotice, setRefundNotice] = useState('');
   // Reenvio de item para cozinha/bar (ticket sai marcado como REENVIO)
   const [reprintTarget, setReprintTarget] = useState<any>(null);
   const [reprinting, setReprinting]       = useState(false);
@@ -289,16 +295,23 @@ export default function Caixa() {
     : 0;
   const total      = Math.max(0, subtotal - discVal - voucherVal - partnershipVal + surchVal);
   const paidTotal  = payments.reduce((s,p) => s + (parseFloat(p.amount)||0), 0);
-  const remaining  = Math.max(0, total - paidTotal);
-  const change     = Math.max(0, paidTotal - total);
+  // Comanda aberta só tem pagamento se o cliente pagou online (cardápio digital): não se cobra de novo
+  const paidOnline = comanda?.status === 'CLOSED' ? 0 : (comanda?.payments ?? []).reduce((s:number,p:any) => s + parseFloat(p.amount), 0);
+  const due        = Math.max(0, total - paidOnline);
+  const overpaid   = Math.max(0, paidOnline - total);
+  const remaining  = Math.max(0, due - paidTotal);
+  const change     = Math.max(0, paidTotal - due);
+  // Só o dinheiro dá troco: passar do valor em cartão/Pix é erro de digitação
+  const cashTotal  = payments.reduce((s,p) => s + (p.method === 'CASH' ? parseFloat(p.amount)||0 : 0), 0);
+  const changeOk   = due <= 0.009 || change <= 0.009 || cashTotal >= change - 0.009;
 
-  // Pré-preenche o valor a pagar com o total (atualiza se o total mudar antes de o operador editar)
+  // Pré-preenche com o que falta pagar (atualiza se mudar antes de o operador editar)
   useEffect(() => {
     if (amountTouched) return;
     setPayments((p) => (p.length === 1
-      ? [{ ...p[0], amount: total > 0 ? total.toFixed(2) : '' }]
+      ? [{ ...p[0], amount: due > 0.009 ? due.toFixed(2) : '' }]
       : p));
-  }, [total, amountTouched]);
+  }, [due, amountTouched]);
 
   // Nova forma de pagamento já vem com o que falta pagar
   function addPayment() {
@@ -312,13 +325,13 @@ export default function Caixa() {
   function splitEqually() {
     setAmountTouched(true);
     const n = payments.length;
-    const each = (total/n).toFixed(2);
+    const each = (due/n).toFixed(2);
     setPayments(p => p.map(x => ({ ...x, amount:each })));
   }
   function fillRemaining(idx:number) {
     setAmountTouched(true);
     const othersPaid = payments.reduce((s,p,i) => i===idx?s:s+(parseFloat(p.amount)||0), 0);
-    const amt = Math.max(0, total - othersPaid).toFixed(2);
+    const amt = Math.max(0, due - othersPaid).toFixed(2);
     updatePayment(idx, 'amount', amt);
   }
 
@@ -344,6 +357,12 @@ export default function Caixa() {
     setCancelReasonId('');
     setCancelGarcomCode(''); setCancelGarcomLookup(null); setCancelGarcomLookupError('');
     setCancelError('');
+    setRefundQuote(null); setRefundAdmin(null); setAdminPass(''); setRefundNotice('');
+    if (!item.digitalPaymentId || !id) return;
+    comandasApi.refundPreview(id, item.id).then(setRefundQuote).catch((e:any) => setCancelError(e.message));
+    if (localStorage.getItem(AUTH_TOKEN_KEY)) {
+      authApi.me().then((u) => setRefundAdmin(u.role === 'ADMIN' ? u.name : null)).catch(() => setRefundAdmin(null));
+    }
   }
 
   async function lookupCancelGarcom(code: string) {
@@ -366,10 +385,27 @@ export default function Caixa() {
     if (!id || !cancelTarget) return;
     if (!cancelReasonId) { setCancelError('Selecione um motivo.'); return; }
     if (!cancelGarcomLookup) { setCancelError('Informe o ID do garçom responsável pelo cancelamento.'); return; }
+    const paid = !!cancelTarget.digitalPaymentId;
+    if (paid && !refundQuote) return;
+    if (paid && !refundAdmin && !adminPass) { setCancelError('Informe a senha do administrador.'); return; }
     setCancelling(true); setCancelError('');
     try {
-      await comandasApi.removeItem(id, cancelTarget.id, { reasonId: cancelReasonId, garcomId: cancelGarcomLookup.id });
-      setCancelTarget(null);
+      const dto = { reasonId: cancelReasonId, garcomId: cancelGarcomLookup.id };
+      if (paid) {
+        let token: string | undefined;
+        if (!refundAdmin) {
+          // Vale só para este estorno: não deixa o administrador logado no terminal do caixa
+          const login = await authApi.login(adminUser.trim(), adminPass);
+          if ('pending' in login || login.user.role !== 'ADMIN') throw new Error('Este usuário não é administrador.');
+          token = login.token;
+        }
+        const r = await comandasApi.refundItem(id, cancelTarget.id, dto, token);
+        setRefundNotice(`Item excluído e ${fmtBRL(r.refunded)} estornado ao cliente.`);
+        initedSurcharge.current = false; // a taxa devolvida saiu da comanda: relê
+      } else {
+        await comandasApi.removeItem(id, cancelTarget.id, dto);
+      }
+      setCancelTarget(null); setAdminPass('');
       await load();
     } catch (e:any) {
       setCancelError(e.message);
@@ -677,11 +713,19 @@ export default function Caixa() {
     if (remaining > 0.01) { setPayError('Valor recebido insuficiente.'); return; }
     if (!garcomLookup) { setPayError('Informe o ID do garçom responsável pelo fechamento.'); return; }
     const validPays = payments.filter(p => parseFloat(p.amount) > 0);
-    if (total > 0 && !validPays.length) { setPayError('Adicione ao menos um pagamento.'); return; }
+    if (due > 0.009 && !validPays.length) { setPayError('Adicione ao menos um pagamento.'); return; }
+    if (!changeOk) { setPayError('Só o dinheiro dá troco. Reduza o valor das outras formas.'); return; }
+    // O troco sai do dinheiro: o servidor recebe exatamente o que falta pagar
+    let changeCents = Math.round(change * 100);
+    const sentPays = validPays.map(p => {
+      let cents = Math.round(parseFloat(p.amount) * 100);
+      if (p.method === 'CASH') { const cut = Math.min(changeCents, cents); cents -= cut; changeCents -= cut; }
+      return { method: p.method, amount: cents / 100 };
+    }).filter(p => p.amount > 0);
     setPaying(true); setPayError('');
     try {
       await comandasApi.pay(id!, {
-        payments: validPays.map(p => ({ method: p.method, amount: parseFloat(p.amount) })),
+        payments: due > 0.009 ? sentPays : [],
         discountType:   discVal > 0 ? discount.type : undefined,
         discountValue:  discVal > 0 ? (parseFloat(discount.value) || 0) : undefined,
         discountReasonId: discVal > 0 && discountReasonId ? discountReasonId : undefined,
@@ -738,6 +782,12 @@ export default function Caixa() {
             {reprintNotice}
           </div>
         )}
+        {refundNotice && (
+          <div role="status" style={{ background:`${BRAND.green}18`, border:`1.5px solid ${BRAND.green}`, color:'#1d6b35',
+            borderRadius:12, padding:'10px 14px', fontSize:13, fontWeight:700, marginBottom:12 }}>
+            {refundNotice}
+          </div>
+        )}
 
         {/* Items */}
         <div style={{ background:'#fff', borderRadius:16, border:`2px solid ${BRAND.navy}`, boxShadow:`4px 4px 0 ${BRAND.navy}15`, overflow:'hidden', marginBottom:16 }}>
@@ -760,6 +810,7 @@ export default function Caixa() {
                   <div style={{ fontWeight:700, color:BRAND.navy, fontSize:14 }}>{item.menuItem?.name ?? 'Item'}</div>
                   {item.notes && <div style={{ fontSize:12, color:BRAND.orange, marginTop:2 }}>📝 {item.notes}</div>}
                   <div style={{ fontSize:11, color:ic.color, fontWeight:700, marginTop:2, textTransform:'uppercase', letterSpacing:.5 }}>{ic.label}</div>
+                  {item.digitalPaymentId && <div style={{ fontSize:11, color:'#635BFF', fontWeight:800, marginTop:2 }}>💳 Pago online</div>}
                 </div>
                 <div style={{ textAlign:'right', flexShrink:0, marginLeft:12, display:'flex', alignItems:'center', gap:10 }}>
                   <div>
@@ -774,7 +825,7 @@ export default function Caixa() {
                     </button>
                   )}
                   {comanda?.status !== 'CLOSED' && (
-                    <button onClick={()=>openCancelModal(item)} title="Cancelar item"
+                    <button onClick={()=>openCancelModal(item)} title={item.digitalPaymentId ? 'Estornar e excluir item' : 'Cancelar item'}
                       style={{ background:'none', border:'none', color:BRAND.red, fontSize:18, cursor:'pointer', padding:4 }}>
                       ✕
                     </button>
@@ -996,6 +1047,22 @@ export default function Caixa() {
             <span style={{ fontWeight:900, fontSize:22, color:comanda?.status==='CLOSED'?BRAND.green:BRAND.navy }}>{fmtBRL(comanda?.status==='CLOSED'? comanda.total : total)}</span>
           </div>
 
+          {paidOnline > 0 && comanda?.status !== 'CANCELLED' && (
+            <div style={{ marginTop:8 }}>
+              <div style={{ display:'flex', justifyContent:'space-between', fontSize:14, marginBottom:4 }}>
+                <span style={{ color:'#666' }}>Já pago online</span>
+                <span style={{ fontWeight:700, color:BRAND.green }}>−{fmtBRL(paidOnline)}</span>
+              </div>
+              <div style={{ display:'flex', justifyContent:'space-between' }}>
+                <span style={{ fontWeight:900, fontSize:16, color:BRAND.navy }}>Falta pagar</span>
+                <span style={{ fontWeight:900, fontSize:20, color:BRAND.navy }}>{fmtBRL(due)}</span>
+              </div>
+              {overpaid > 0.009 && (
+                <div style={{ fontSize:12, fontWeight:700, color:BRAND.red, marginTop:6 }}>⚠ Pago a mais online: {fmtBRL(overpaid)} — conferir estorno</div>
+              )}
+            </div>
+          )}
+
           {comanda?.status === 'CLOSED' && comanda?.voucherCode && Number(comanda.voucherDiscount) > 0 && (
             <div style={{ marginTop:12, display:'flex', justifyContent:'space-between', fontSize:13, color:'#666' }}>
               <span>🎟️ Voucher {comanda.voucherCode}</span>
@@ -1070,66 +1137,74 @@ export default function Caixa() {
               {voucherVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Voucher ({appliedVoucher.code})</span><span style={{ color:BRAND.green }}>−{fmtBRL(voucherVal)}</span></div>}
               {partnershipVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Parceria ({appliedPartnership.name})</span><span style={{ color:BRAND.green }}>−{fmtBRL(partnershipVal)}</span></div>}
               {surchVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Gorjeta {surcharge.type==='percent' ? `(${surcharge.value}%)` : ''}</span><span style={{ color:BRAND.orange }}>+{fmtBRL(surchVal)}</span></div>}
+              {paidOnline > 0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Já pago online (total {fmtBRL(total)})</span><span style={{ color:BRAND.green }}>−{fmtBRL(paidOnline)}</span></div>}
               <div style={{ display:'flex', justifyContent:'space-between' }}>
                 <span style={{ fontWeight:900, fontSize:17, color:BRAND.navy }}>Total a pagar</span>
-                <span style={{ fontWeight:900, fontSize:20, color:BRAND.navy }}>{fmtBRL(total)}</span>
+                <span style={{ fontWeight:900, fontSize:20, color:BRAND.navy }}>{fmtBRL(due)}</span>
               </div>
+              {overpaid > 0.009 && <div style={{ fontSize:12, fontWeight:700, color:BRAND.red, marginTop:6 }}>⚠ Pago a mais online: {fmtBRL(overpaid)} — conferir estorno</div>}
             </div>
 
-            {/* Payment rows */}
-            {payments.map((p,idx) => (
-              <div key={idx} style={{ display:'flex', gap:10, alignItems:'center', marginBottom:12 }}>
-                <select value={p.method} onChange={e=>updatePayment(idx,'method',e.target.value)}
-                  style={{ flex:1, border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'10px 12px', fontWeight:700, fontSize:14, background:'#fff', outline:'none', cursor:'pointer' }}>
-                  {payOptions.map(m => <option key={m} value={m}>{payLabel(m)}</option>)}
-                  {!payOptions.includes(p.method) && <option value={p.method}>{payLabel(p.method)} (desativada)</option>}
-                </select>
-                <div style={{ display:'flex', gap:6, alignItems:'center' }}>
-                  <CurrencyInput value={p.amount}
-                    onChange={v=>{ setAmountTouched(true); updatePayment(idx,'amount',v); }}
-                    placeholder="0,00"
-                    aria-label={`Valor pago em ${payLabel(p.method)}`}
-                    style={{ width:110, border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'10px 12px', fontWeight:700, fontSize:14, textAlign:'right', outline:'none' }} />
-                  <button onClick={()=>fillRemaining(idx)} title="Completar restante"
-                    style={{ background:`${BRAND.navy}15`, border:'none', borderRadius:8, padding:'8px 10px', cursor:'pointer', fontWeight:700, fontSize:13, color:BRAND.navy }}>
-                    ↓
-                  </button>
+            {due <= 0.009 && paidOnline > 0 ? (
+              <p style={{ fontSize:14, fontWeight:700, color:BRAND.green, margin:'0 0 20px' }}>Nada a cobrar — o valor já foi pago online.</p>
+            ) : (<>
+              {/* Payment rows */}
+              {payments.map((p,idx) => (
+                <div key={idx} style={{ display:'flex', gap:10, alignItems:'center', marginBottom:12 }}>
+                  <select value={p.method} onChange={e=>updatePayment(idx,'method',e.target.value)}
+                    style={{ flex:1, border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'10px 12px', fontWeight:700, fontSize:14, background:'#fff', outline:'none', cursor:'pointer' }}>
+                    {payOptions.map(m => <option key={m} value={m}>{payLabel(m)}</option>)}
+                    {!payOptions.includes(p.method) && <option value={p.method}>{payLabel(p.method)} (desativada)</option>}
+                  </select>
+                  <div style={{ display:'flex', gap:6, alignItems:'center' }}>
+                    <CurrencyInput value={p.amount}
+                      onChange={v=>{ setAmountTouched(true); updatePayment(idx,'amount',v); }}
+                      placeholder="0,00"
+                      aria-label={`Valor pago em ${payLabel(p.method)}`}
+                      style={{ width:110, border:`2px solid ${BRAND.navy}`, borderRadius:10, padding:'10px 12px', fontWeight:700, fontSize:14, textAlign:'right', outline:'none' }} />
+                    <button onClick={()=>fillRemaining(idx)} title="Completar restante"
+                      style={{ background:`${BRAND.navy}15`, border:'none', borderRadius:8, padding:'8px 10px', cursor:'pointer', fontWeight:700, fontSize:13, color:BRAND.navy }}>
+                      ↓
+                    </button>
+                  </div>
+                  {payments.length > 1 && (
+                    <button onClick={()=>removePayment(idx)} style={{ background:'none',border:'none',color:BRAND.red,fontSize:18,cursor:'pointer' }}>✕</button>
+                  )}
                 </div>
-                {payments.length > 1 && (
-                  <button onClick={()=>removePayment(idx)} style={{ background:'none',border:'none',color:BRAND.red,fontSize:18,cursor:'pointer' }}>✕</button>
-                )}
-              </div>
-            ))}
+              ))}
 
-            <div style={{ display:'flex', gap:10, marginBottom:20 }}>
-              <button onClick={addPayment} style={{ flex:1, background:'#fff', border:`2px dashed ${BRAND.navy}`, borderRadius:10, padding:'10px', cursor:'pointer', fontWeight:700, color:BRAND.navy, fontSize:13 }}>
-                + Forma de pagamento
-              </button>
-              {payments.length > 1 && (
-                <button onClick={splitEqually} style={{ background:`${BRAND.navy}15`, border:'none', borderRadius:10, padding:'10px 14px', cursor:'pointer', fontWeight:700, color:BRAND.navy, fontSize:13 }}>
-                  Dividir
+              <div style={{ display:'flex', gap:10, marginBottom:20 }}>
+                <button onClick={addPayment} style={{ flex:1, background:'#fff', border:`2px dashed ${BRAND.navy}`, borderRadius:10, padding:'10px', cursor:'pointer', fontWeight:700, color:BRAND.navy, fontSize:13 }}>
+                  + Forma de pagamento
                 </button>
-              )}
-            </div>
-
-            {/* Remaining / change */}
-            {paidTotal > 0 && (
-              <div style={{ background:'#fff', borderRadius:12, padding:'14px', marginBottom:16, border:`1.5px solid ${remaining>0.01?BRAND.orange:BRAND.green}` }}>
-                {remaining > 0.01 ? (
-                  <div style={{ display:'flex', justifyContent:'space-between', fontWeight:700, color:BRAND.orange }}>
-                    <span>Falta</span><span>{fmtBRL(remaining)}</span>
-                  </div>
-                ) : (
-                  <div style={{ display:'flex', justifyContent:'space-between', fontWeight:700, color:BRAND.green }}>
-                    <span>Troco</span><span>{fmtBRL(change)}</span>
-                  </div>
+                {payments.length > 1 && (
+                  <button onClick={splitEqually} style={{ background:`${BRAND.navy}15`, border:'none', borderRadius:10, padding:'10px 14px', cursor:'pointer', fontWeight:700, color:BRAND.navy, fontSize:13 }}>
+                    Dividir
+                  </button>
                 )}
               </div>
-            )}
+
+              {/* Remaining / change */}
+              {paidTotal > 0 && (
+                <div style={{ background:'#fff', borderRadius:12, padding:'14px', marginBottom:16, border:`1.5px solid ${!changeOk?BRAND.red:remaining>0.01?BRAND.orange:BRAND.green}` }}>
+                  {remaining > 0.01 ? (
+                    <div style={{ display:'flex', justifyContent:'space-between', fontWeight:700, color:BRAND.orange }}>
+                      <span>Falta</span><span>{fmtBRL(remaining)}</span>
+                    </div>
+                  ) : !changeOk ? (
+                    <div style={{ fontWeight:700, fontSize:13, color:BRAND.red }}>O valor passa em {fmtBRL(change)}. Só o dinheiro dá troco.</div>
+                  ) : (
+                    <div style={{ display:'flex', justifyContent:'space-between', fontWeight:700, color:BRAND.green }}>
+                      <span>Troco</span><span>{fmtBRL(change)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>)}
 
             {payError && <p style={{ color:BRAND.red, fontWeight:700, fontSize:13, marginBottom:12 }}>{payError}</p>}
 
-            <PillBtn onClick={pay} disabled={paying || remaining > 0.01}>
+            <PillBtn onClick={pay} disabled={paying || remaining > 0.01 || !changeOk}>
               {paying ? 'Fechando…' : '✓ Confirmar Pagamento'}
             </PillBtn>
           </div>
@@ -1219,14 +1294,38 @@ export default function Caixa() {
       {cancelTarget && (
         <div style={{ position:'fixed', inset:0, background:'rgba(13,27,42,.8)', display:'flex', alignItems:'flex-end', justifyContent:'center', zIndex:150 }}
           onClick={e=>{ if (e.target === e.currentTarget) setCancelTarget(null); }}>
-          <div style={{ background:BRAND.cream, borderRadius:'24px 24px 0 0', borderTop:`3px solid ${BRAND.navy}`, padding:'24px 20px 40px', width:'100%', maxWidth:420 }}>
+          <div style={{ background:BRAND.cream, borderRadius:'24px 24px 0 0', borderTop:`3px solid ${BRAND.navy}`, padding:'24px 20px 40px', width:'100%', maxWidth:420, maxHeight:'92vh', overflowY:'auto' }}>
             <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
-              <div style={{ fontWeight:900, fontSize:18, color:BRAND.navy }}>Cancelar Item</div>
+              <div style={{ fontWeight:900, fontSize:18, color:BRAND.navy }}>{cancelTarget.digitalPaymentId ? 'Estornar e excluir item' : 'Cancelar Item'}</div>
               <button onClick={()=>setCancelTarget(null)} style={{ background:'none', border:'none', fontSize:22, cursor:'pointer', color:BRAND.navy }}>✕</button>
             </div>
             <p style={{ fontSize:14, color:BRAND.orange, fontWeight:700, marginBottom:16 }}>
               {cancelTarget.menuItem?.name ?? 'Item'} — {cancelTarget.quantity}x
             </p>
+
+            {cancelTarget.digitalPaymentId && (
+              <div style={{ background:'#635BFF14', border:'1.5px solid #635BFF', borderRadius:12, padding:'10px 14px', marginBottom:14, fontSize:13, color:BRAND.navy }}>
+                <b>Item pago online.</b>{' '}
+                {refundQuote
+                  ? <>Para excluir, <b>{fmtBRL(refundQuote.amount)}</b> será devolvido ao cliente pelo Stripe
+                      {refundQuote.serviceFee > 0 ? ` (inclui ${fmtBRL(refundQuote.serviceFee)} de taxa de serviço)` : ''}. Não dá para desfazer.</>
+                  : 'Calculando o valor do estorno…'}
+                {refundAdmin ? (
+                  <div style={{ marginTop:8, fontWeight:700 }}>Autorização: {refundAdmin} (administrador)</div>
+                ) : (
+                  <div style={{ marginTop:10 }}>
+                    <div style={{ fontWeight:800, marginBottom:6 }}>Autorização do administrador</div>
+                    <div style={{ display:'flex', gap:8 }}>
+                      <input value={adminUser} onChange={e=>setAdminUser(e.target.value)} placeholder="Usuário" autoComplete="off"
+                        style={{ flex:1, minWidth:0, border:`1.5px solid ${BRAND.navy}`, borderRadius:8, padding:'8px 10px', fontSize:14, fontFamily:'inherit' }} />
+                      <input type="password" value={adminPass} onChange={e=>setAdminPass(e.target.value)} placeholder="Senha" autoComplete="new-password"
+                        style={{ flex:1, minWidth:0, border:`1.5px solid ${BRAND.navy}`, borderRadius:8, padding:'8px 10px', fontSize:14, fontFamily:'inherit' }} />
+                    </div>
+                    <div style={{ fontSize:11, color:'#666', marginTop:6 }}>Entra com Google? Faça login em Admin neste navegador e abra esta janela de novo.</div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div style={{ marginBottom:14 }}>
               <label style={{ display:'block', fontSize:12, fontWeight:700, color:'#666', marginBottom:6, textTransform:'uppercase', letterSpacing:.5 }}>
@@ -1265,8 +1364,10 @@ export default function Caixa() {
 
             <div style={{ display:'flex', gap:12, marginTop:12 }}>
               <PillBtn variant="ghost" onClick={()=>setCancelTarget(null)}>Voltar</PillBtn>
-              <PillBtn variant="danger" onClick={confirmCancelItem} disabled={cancelling}>
-                {cancelling ? 'Cancelando…' : 'Confirmar Cancelamento'}
+              <PillBtn variant="danger" onClick={confirmCancelItem} disabled={cancelling || (!!cancelTarget.digitalPaymentId && !refundQuote)}>
+                {cancelTarget.digitalPaymentId
+                  ? (cancelling ? 'Estornando…' : refundQuote ? `Estornar ${fmtBRL(refundQuote.amount)} e excluir` : 'Estornar e excluir')
+                  : (cancelling ? 'Cancelando…' : 'Confirmar Cancelamento')}
               </PillBtn>
             </div>
           </div>
@@ -1433,8 +1534,11 @@ export default function Caixa() {
                   <div style={{ background:'#fff', borderRadius:12, border:'1.5px solid #ddd', marginBottom:16, maxHeight:180, overflowY:'auto' }}>
                     {comanda.items.map((item:any) => (
                       <label key={item.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', borderBottom:'1px solid #f0ebe5', cursor:'pointer' }}>
-                        <input type="checkbox" checked={transferSelected.has(item.id)} onChange={()=>toggleTransferItem(item.id)} />
-                        <span style={{ flex:1, fontSize:13, color:BRAND.navy, fontWeight:600 }}>{item.quantity}x {item.menuItem?.name}</span>
+                        <input type="checkbox" checked={transferSelected.has(item.id)} disabled={!!item.digitalPaymentId} onChange={()=>toggleTransferItem(item.id)} />
+                        <span style={{ flex:1, fontSize:13, color:BRAND.navy, fontWeight:600 }}>
+                          {item.quantity}x {item.menuItem?.name}
+                          {item.digitalPaymentId && <span style={{ display:'block', fontSize:11, color:'#635BFF' }}>Pago online: não transfere avulso</span>}
+                        </span>
                         <span style={{ fontSize:12, color:'#999' }}>{fmtBRL(item.quantity * parseFloat(item.unitPrice))}</span>
                       </label>
                     ))}

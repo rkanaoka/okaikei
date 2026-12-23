@@ -92,18 +92,41 @@ export class StripePaymentProvider implements DigitalPaymentProvider {
       currency: session.currency ?? null,
     };
 
-    if (session.status === 'expired') return { ...base, state: 'EXPIRED', failureReason: 'Tempo para pagamento esgotado.' };
+    if (session.status === 'expired') {
+      const declineReason = await this.declineReason(stripe, pi);
+      return { ...base, state: 'EXPIRED', failureReason: 'Tempo para pagamento esgotado.', declineReason };
+    }
     if (session.status === 'complete') {
       if (session.payment_status === 'paid' || session.payment_status === 'no_payment_required') {
         return { ...base, state: 'PAID' };
       }
       // Método assíncrono (ex.: Pix) aguardando compensação, ou falhou depois
       if (pi?.status === 'canceled' || (pi?.status === 'requires_payment_method' && pi.last_payment_error)) {
-        return { ...base, state: 'FAILED', failureReason: pi.last_payment_error?.message ?? 'Pagamento recusado.' };
+        const declineReason = await this.declineReason(stripe, pi);
+        return { ...base, state: 'FAILED', failureReason: pi.last_payment_error?.message ?? 'Pagamento recusado.', declineReason };
       }
       return { ...base, state: 'PENDING' };
     }
     return { ...base, state: 'PENDING' }; // open
+  }
+
+  /**
+   * Motivo da última tentativa recusada — no Checkout a recusa não encerra a sessão, então só é lido
+   * quando ela termina sem pagamento. Nunca lança: sem permissão de ler a cobrança, fica o código.
+   */
+  private async declineReason(stripe: StripeClient, pi: any): Promise<string | null> {
+    const err = pi?.last_payment_error;
+    if (!err) return null;
+    const code = err.decline_code ?? err.code ?? 'sem código';
+    const chargeId = typeof pi.latest_charge === 'string' ? pi.latest_charge : pi.latest_charge?.id;
+    const outcome: any = chargeId
+      ? await stripe.charges.retrieve(chargeId).then((c) => c.outcome).catch(() => null)
+      : null;
+    if (outcome?.type === 'blocked') {
+      const risk = outcome.risk_level ? `, risco ${outcome.risk_level}` : '';
+      return `Cartão bloqueado pelo Stripe (${outcome.reason ?? code}${risk}).`;
+    }
+    return `Cartão recusado (${code}).`;
   }
 
   async cancel(providerRef: string): Promise<void> {
@@ -114,6 +137,27 @@ export class StripePaymentProvider implements DigitalPaymentProvider {
       // Já concluída/expirada: o estado real é lido em seguida pelo getStatus
       this.logger.debug(`expire(${providerRef}) ignorado: ${err?.message}`);
     }
+  }
+
+  async refundedCents(providerPaymentId: string): Promise<number> {
+    const stripe = await this.stripe();
+    const list = await stripe.refunds.list({ payment_intent: providerPaymentId, limit: 100 });
+    return list.data
+      .filter((r) => r.status === 'succeeded' || r.status === 'pending')
+      .reduce((s, r) => s + r.amount, 0);
+  }
+
+  async refund(input: { providerPaymentId: string; amountCents: number; idempotencyKey: string }) {
+    const stripe = await this.stripe();
+    const refund = await stripe.refunds.create(
+      { payment_intent: input.providerPaymentId, amount: input.amountCents, reason: 'requested_by_customer' },
+      { idempotencyKey: input.idempotencyKey },
+    );
+    // "pending" é normal em alguns métodos (Pix): o Stripe conclui sozinho
+    if (refund.status !== 'succeeded' && refund.status !== 'pending') {
+      throw new Error(`Stripe não aceitou o estorno (situação: ${refund.status}).`);
+    }
+    return { refundId: refund.id };
   }
 
   async parseWebhook(rawBody: string, signature: string): Promise<WebhookNotice | null> {

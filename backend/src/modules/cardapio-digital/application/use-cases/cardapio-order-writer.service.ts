@@ -38,14 +38,15 @@ export class CardapioOrderWriterService {
   async createComanda(
     db: Db,
     d: { comandaId: string; table: { id: string } | null; customerName: string | null; notes: string | null; items: EnrichedOrderItem[] },
+    digitalPaymentId?: string,
   ) {
     await db.comanda.create({
       data: { id: d.comandaId, tableId: d.table?.id ?? null, customerName: d.customerName, notes: d.notes },
     });
-    await this.insertItems(db, d.comandaId, d.items);
+    await this.insertItems(db, d.comandaId, d.items, digitalPaymentId);
   }
 
-  async insertItems(db: Db, comandaId: string, items: EnrichedOrderItem[]) {
+  async insertItems(db: Db, comandaId: string, items: EnrichedOrderItem[], digitalPaymentId?: string) {
     await db.comandaItem.createMany({
       data: items.map((it) => ({
         id: it.id,
@@ -55,6 +56,8 @@ export class CardapioOrderWriterService {
         unitPrice: it.unitPrice,
         notes: it.notes,
         status: 'PENDING' as any,
+        origin: 'Cardápio digital',
+        digitalPaymentId: digitalPaymentId ?? null,
       })),
     });
   }

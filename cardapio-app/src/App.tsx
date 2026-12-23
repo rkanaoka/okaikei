@@ -11,7 +11,7 @@ import { FavoritesProvider } from './lib/FavoritesContext';
 import WelcomeScreen from './components/WelcomeScreen';
 import PaymentStatusModal from './components/PaymentStatusModal';
 import { isPaymentRequired, type PaymentRequired, type PaymentStatus } from './lib/types';
-import { getPendingPayment, savePendingPayment, clearPendingPayment, type PendingPayment } from './lib/pendingPayment';
+import { getPendingPayment, savePendingPayment, clearPendingPayment, openCheckout, type PendingPayment } from './lib/pendingPayment';
 import { getSession, setSession, clearSession, isComandaOpen } from './lib/session';
 import { mesaApi, pedidosApi } from './lib/api';
 import { computeServiceFee, type ServiceFeeView } from './lib/serviceFee';
@@ -104,7 +104,7 @@ function Shell() {
   function goToCheckout(p: PaymentRequired, kind: 'NEW' | 'ADD', customerName: string, tableLabel: string) {
     savePendingPayment({ id: p.paymentId, kind, customerName, tableLabel });
     // O carrinho fica salvo: só é limpo quando o pagamento for aprovado
-    window.location.assign(p.checkoutUrl);
+    openCheckout(p.checkoutUrl);
   }
 
   function handlePaymentPaid(st: PaymentStatus) {

@@ -247,7 +247,7 @@ export class PdvOperationsService {
 
     const adjustments = await this.toClosure(comandaId, input);
     const preview = await this.orders.previewClose(comandaId, adjustments);
-    if (!payments.length && preview.total > 0.009) throw new BadRequestException('Informe ao menos uma forma de pagamento');
+    if (!payments.length && preview.due > 0.009) throw new BadRequestException('Informe ao menos uma forma de pagamento');
 
     const result: any = await this.orders.closeComanda(comandaId, {
       ...adjustments,
@@ -262,13 +262,13 @@ export class PdvOperationsService {
         : undefined,
       parceria: input.partnershipCode ?? undefined, autorizacoes: authorized,
     });
-    return { ok: true, number: result.comanda.number, subtotal: result.subtotal, total: result.total };
+    return { ok: true, number: result.comanda.number, subtotal: result.subtotal, total: result.total, alreadyPaid: result.alreadyPaid };
   }
 
   async changeTable(user: PdvUser, comandaId: string, input: { garcomCode: string; tableId: string }) {
     const garcom = await this.requireGarcom(user, input.garcomCode);
     const before = await this.getComanda(comandaId);
-    await this.orders.changeTable(comandaId, { tableId: input.tableId });
+    await this.orders.changeTable(comandaId, { tableId: input.tableId }, `${garcom.name} (PDV mobile)`);
     const after = await this.getComanda(comandaId);
     await this.record(user, garcom, 'CHANGE_TABLE', comandaId, { de: before.table?.label ?? null, para: after.table?.label ?? null });
     return after;
@@ -277,7 +277,7 @@ export class PdvOperationsService {
   async merge(user: PdvUser, comandaId: string, input: { garcomCode: string; sourceIds: string[] }) {
     const garcom = await this.requireGarcom(user, input.garcomCode);
     if (!Array.isArray(input.sourceIds) || !input.sourceIds.length) throw new BadRequestException('Selecione ao menos uma comanda para juntar');
-    await this.orders.mergeInto(comandaId, input.sourceIds);
+    await this.orders.mergeInto(comandaId, input.sourceIds, `${garcom.name} (PDV mobile)`);
     await this.record(user, garcom, 'MERGE', comandaId, { origens: input.sourceIds });
     return this.getComanda(comandaId);
   }

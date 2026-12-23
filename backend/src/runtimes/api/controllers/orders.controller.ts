@@ -1,16 +1,28 @@
 import {
-  Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode,
+  Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '@/modules/auth/infrastructure/guards/jwt-auth.guard';
+import { PermissionsGuard, RequirePermission } from '@/modules/auth/infrastructure/guards/permissions.guard';
+import { ComandaHistoryService } from '@/modules/ponto-de-venda/application/use-cases/comanda-history.service';
 import { OrdersService } from '@/modules/ponto-de-venda/application/use-cases/orders.service';
 import { ComandaStatus } from '@prisma/client';
 
 @Controller('comandas')
 export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(private readonly orders: OrdersService, private readonly history: ComandaHistoryService) {}
+
+  /** Detalhamento da venda (Admin › Relatórios › Pedidos). */
+  @Get(':id/history')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('relatorios')
+  getHistory(@Param('id') id: string) {
+    return this.history.get(id);
+  }
 
   @Get()
-  list(@Query('status') status?: ComandaStatus) {
-    return this.orders.listComandas(status);
+  list(@Query('status') status?: ComandaStatus, @Query('caixa') caixa?: string) {
+    // caixa=atual: só o que pertence à tela do frente de caixa aberto
+    return caixa === 'atual' ? this.orders.listCurrentSession() : this.orders.listComandas(status);
   }
 
   @Get(':id')

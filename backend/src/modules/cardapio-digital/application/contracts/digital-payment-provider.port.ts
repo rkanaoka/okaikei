@@ -35,6 +35,8 @@ export interface ProviderPaymentStatus {
   amountCents?: number | null;
   currency?: string | null;
   failureReason?: string | null;
+  /** Última tentativa recusada/bloqueada, quando houve (só em checkout não pago). */
+  declineReason?: string | null;
 }
 
 export interface WebhookNotice {
@@ -51,6 +53,10 @@ export interface DigitalPaymentProvider {
   getStatus(providerRef: string): Promise<ProviderPaymentStatus>;
   /** Encerra o checkout para não ser mais pago (cliente desistiu). */
   cancel(providerRef: string): Promise<void>;
+  /** Total já devolvido ao cliente neste pagamento (centavos), inclusive estornos feitos no painel do provedor. */
+  refundedCents(providerPaymentId: string): Promise<number>;
+  /** Devolve parte (ou tudo) do pagamento. Lança com a mensagem do provedor se não for aceito. */
+  refund(input: { providerPaymentId: string; amountCents: number; idempotencyKey: string }): Promise<{ refundId: string }>;
   /** Valida a assinatura e extrai a referência. null = evento irrelevante. Lança se a assinatura for inválida. */
   parseWebhook(rawBody: string, signature: string): Promise<WebhookNotice | null>;
   /** "Testar conexão" no admin. */

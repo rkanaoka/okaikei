@@ -1,5 +1,5 @@
-import { Inject, Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
-import { ORDERS_REPOSITORY_PORT, OrdersRepositoryPort }              from '@/modules/ponto-de-venda/domain/repositories/orders-repository.port';
+import { Inject, Injectable, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
+import { ORDERS_REPOSITORY_PORT, OrdersRepositoryPort, ItemRefund }              from '@/modules/ponto-de-venda/domain/repositories/orders-repository.port';
 import { COMANDA_EVENT_PUBLISHER_PORT, ComandaEventPublisherPort }   from '@/modules/ponto-de-venda/application/contracts/comanda-event-publisher.port';
 import { WEBSOCKET_PUBLISHER_PORT, WebSocketPublisherPort }          from '@/shared/application/contracts/websocket-publisher.port';
 import { RedisService }  from '@/shared/infrastructure/cache/redis.service';
@@ -35,8 +35,23 @@ export class OrdersService {
   // ── Comandas ──────────────────────────────────────────────────────────────
 
   async listComandas(status?: ComandaStatus) {
-    const comandas = await this.repo.findMany(status ? { status } : undefined);
-    return comandas.map((c) => this.enrichComanda(c));
+    return this.withCancelled(await this.repo.findMany(status ? { status } : undefined));
+  }
+
+  /**
+   * Comandas do frente de caixa aberto: todas as ativas (nenhuma conta a receber pode sumir da tela)
+   * + as fechadas desde a abertura do caixa. Sem caixa aberto, só as ativas.
+   */
+  async listCurrentSession() {
+    const session = await this.repo.findOpenCashSession();
+    return this.withCancelled(await this.repo.findActiveAndClosedSince(session?.openedAt ?? null));
+  }
+
+  private async withCancelled(comandas: any[]) {
+    const cancelled = await this.repo.findCancellationsByComandas(comandas.map((c: any) => c.id));
+    const byComanda = new Map<string, any[]>();
+    for (const x of cancelled) byComanda.set(x.comandaId, [...(byComanda.get(x.comandaId) ?? []), x]);
+    return comandas.map((c: any) => ({ ...this.enrichComanda(c), cancelledItems: byComanda.get(c.id) ?? [] }));
   }
 
   async getComanda(id: string) {
@@ -79,7 +94,7 @@ export class OrdersService {
       throw new BadRequestException('Comanda encerrada');
     }
 
-    const toInsert: Array<{ id: string; menuItemId: string; quantity: number; unitPrice: number; notes?: string }> = [];
+    const toInsert: Array<{ id: string; menuItemId: string; quantity: number; unitPrice: number; notes?: string; origin: string }> = [];
     for (const it of dto.items) {
       const menuItem = await this.repo.findMenuItemById(it.menuItemId);
       if (!menuItem || !menuItem.available) {
@@ -91,6 +106,7 @@ export class OrdersService {
         quantity:   it.quantity ?? 1,
         unitPrice:  menuItem.price,
         notes:      it.notes ?? null,
+        origin:     'PDV',
       });
     }
 
@@ -113,38 +129,69 @@ export class OrdersService {
     return { comanda: enriched, items: inserted };
   }
 
-  async removeItem(comandaId: string, itemId: string, dto: { reasonId: string; garcomId: string }) {
-    if (!dto.reasonId) throw new BadRequestException('Selecione um motivo de cancelamento');
+  /** Valida o pedido de exclusão (motivo, garçom, comanda aberta, item da comanda). */
+  async findRemovableItem(comandaId: string, itemId: string, dto: { reasonId: string; garcomId: string }) {
+    if (!dto?.reasonId) throw new BadRequestException('Selecione um motivo de cancelamento');
     if (!dto.garcomId) throw new BadRequestException('Informe o garçom responsável pelo cancelamento');
 
     const garcom = await this.repo.findGarcomById(dto.garcomId);
     if (!garcom || !garcom.active) throw new BadRequestException('Garçom não encontrado');
 
+    const item = await this.findOpenComandaItem(comandaId, itemId);
+
+    const reason = await this.repo.findCancellationReasonById(dto.reasonId);
+    if (!reason) throw new NotFoundException('Motivo de cancelamento não encontrado');
+    return item;
+  }
+
+  /** Item de uma comanda ainda aberta (fechada/cancelada não se altera). */
+  async findOpenComandaItem(comandaId: string, itemId: string) {
     const comanda = await this.repo.findById(comandaId);
     if (!comanda) throw new NotFoundException('Comanda não encontrada');
     if (comanda.status === 'CLOSED' || comanda.status === 'CANCELLED') throw new BadRequestException('Comanda encerrada');
 
     const item = await this.repo.findItemById(itemId);
     if (!item || item.comandaId !== comandaId) throw new NotFoundException('Item não encontrado nesta comanda');
+    return item;
+  }
 
-    const reason = await this.repo.findCancellationReasonById(dto.reasonId);
-    if (!reason) throw new NotFoundException('Motivo de cancelamento não encontrado');
+  async removeItem(comandaId: string, itemId: string, dto: { reasonId: string; garcomId: string }) {
+    const item = await this.findRemovableItem(comandaId, itemId, dto);
+    if (item.digitalPaymentId) {
+      throw new ConflictException('Item já pago online: só pode ser excluído com o estorno do pagamento (administrador).');
+    }
+    return this.cancelItem(comandaId, item, dto);
+  }
 
+  /** Exclui um item pago online — chamar SOMENTE depois de o estorno ter sido feito no provedor. */
+  async removeRefundedItem(
+    comandaId: string, itemId: string, dto: { reasonId: string; garcomId: string }, refund: ItemRefund,
+  ) {
+    const item = await this.findRemovableItem(comandaId, itemId, dto);
+    return this.cancelItem(comandaId, item, dto, refund);
+  }
+
+  private async cancelItem(comandaId: string, item: any, dto: { reasonId: string; garcomId: string }, refund?: ItemRefund) {
     await this.repo.cancelItemWithRecord({
-      itemId,
+      itemId:    item.id,
       comandaId,
       reasonId:  dto.reasonId,
       garcomId:  dto.garcomId,
       itemName:  item.menuItem.name,
       quantity:  item.quantity,
       amount:    Number(item.unitPrice) * item.quantity,
+      unitPrice: Number(item.unitPrice),
+      notes:     item.notes ?? null,
+      orderedAt: item.createdAt,
+      origin:    item.origin ?? null,
+      refund,
     });
 
     const updatedComanda = await this.repo.findById(comandaId);
     const enriched = this.enrichComanda(updatedComanda);
     this.natsPublisher.publishComandaUpdated(enriched);
     this.wsPublisher.emitComandaUpdated(enriched);
-    await this.sync.enqueue('comanda.item_removed', 'Comanda', comandaId, { itemId, reasonId: dto.reasonId });
+    await this.sync.enqueue('comanda.item_removed', 'Comanda', comandaId, { itemId: item.id, reasonId: dto.reasonId });
     return enriched;
   }
 
@@ -164,8 +211,21 @@ export class OrdersService {
 
     const items = source.items.filter((i: any) => dto.itemIds.includes(i.id));
     if (items.length !== dto.itemIds.length) throw new BadRequestException('Um ou mais itens não pertencem à comanda de origem');
+    // O pagamento não acompanha itens avulsos: a origem ficaria paga a mais e o destino cobraria de novo
+    if (items.some((i: any) => i.digitalPaymentId)) {
+      throw new ConflictException('Item já pago online não pode ser transferido. Use "juntar comandas" (o pagamento vai junto).');
+    }
 
     await this.repo.transferItems(dto.itemIds, dto.targetComandaId);
+    const list = items.map((i: any) => `${i.quantity}x ${i.menuItem.name}`).join(', ');
+    await this.repo.createEvent({
+      comandaId: sourceComandaId, type: 'TRANSFER_OUT',
+      description: `Transferiu para a comanda #${(target as any).number}: ${list}`,
+    });
+    await this.repo.createEvent({
+      comandaId: dto.targetComandaId, type: 'TRANSFER_IN',
+      description: `Recebeu da comanda #${(source as any).number}: ${list}`,
+    });
 
     const [updatedSource, updatedTarget] = await Promise.all([
       this.repo.findById(sourceComandaId),
@@ -181,7 +241,7 @@ export class OrdersService {
     return { source: enrichedSource, target: enrichedTarget };
   }
 
-  async changeTable(comandaId: string, dto: { tableId: string }) {
+  async changeTable(comandaId: string, dto: { tableId: string }, actor?: string) {
     if (!dto.tableId) throw new BadRequestException('Selecione a mesa de destino');
     const comanda = await this.repo.findById(comandaId);
     if (!comanda) throw new NotFoundException('Comanda não encontrada');
@@ -199,6 +259,12 @@ export class OrdersService {
       if (stillActive === 0) await this.repo.setTableStatus(oldTableId, 'FREE');
     }
     await this.redis.invalidateTables();
+    if (oldTableId !== dto.tableId) {
+      await this.repo.createEvent({
+        comandaId, type: 'TABLE_CHANGE', actor,
+        description: `Mesa alterada de ${(comanda as any).table?.label ?? 'sem mesa'} para ${(newTable as any).label}`,
+      });
+    }
 
     const enriched = this.enrichComanda(updatedComanda);
     this.natsPublisher.publishComandaUpdated(enriched);
@@ -259,12 +325,12 @@ export class OrdersService {
       subtotal: c.subtotal, serviceFee: c.surchargeAmount, discount: c.discountAmount,
       voucherCode: c.voucher?.code ?? null, voucherDiscount: c.voucherDiscount,
       partnershipCode: c.partnership?.code ?? null, partnershipDiscount: c.partnershipDiscount,
-      total: c.total,
+      total: c.total, alreadyPaid: c.alreadyPaid, due: c.due, overpaid: c.overpaid,
     };
   }
 
   /** Junta comandas escolhidas (de qualquer mesa) dentro de `targetId`. As de origem ficam canceladas. */
-  async mergeInto(targetId: string, sourceIds: string[]) {
+  async mergeInto(targetId: string, sourceIds: string[], actor?: string) {
     const ids = [...new Set(sourceIds ?? [])].filter((i) => i !== targetId);
     if (!ids.length) throw new BadRequestException('Selecione ao menos uma comanda para juntar');
 
@@ -286,7 +352,7 @@ export class OrdersService {
       subtotal: c.items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0),
     }));
 
-    const merged = await this.repo.mergeComandas(targetId, ids, `Itens transferidos para comanda #${target.number} (junção)`);
+    const merged = await this.repo.mergeComandas(targetId, ids, `Itens transferidos para comanda #${target.number} (junção)`, actor);
 
     const freed = new Set<string>(sources.map((c) => c.tableId).filter((t) => t && t !== target.tableId));
     for (const tableId of freed) {
@@ -333,14 +399,16 @@ export class OrdersService {
       if (!discountReason) throw new BadRequestException('Motivo de desconto não encontrado');
     }
 
-    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, total } =
+    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, total, alreadyPaid, due } =
       await this.computeClosure(comanda, dto);
 
     await this.paymentMethods.assertUsable(dto.payments.map((p) => p.method));
 
     const paid = dto.payments.reduce((s, p) => s + p.amount, 0);
-    if (Math.abs(paid - total) > 0.01) {
-      throw new BadRequestException(`Divergência: pago ${paid.toFixed(2)} vs total ${total.toFixed(2)}`);
+    if (Math.abs(paid - due) > 0.01) {
+      throw new BadRequestException(alreadyPaid > 0
+        ? `Divergência: informado ${paid.toFixed(2)} vs falta pagar ${due.toFixed(2)} (${alreadyPaid.toFixed(2)} já pagos online)`
+        : `Divergência: pago ${paid.toFixed(2)} vs total ${total.toFixed(2)}`);
     }
 
     const openSession = await this.repo.findOpenCashSession();
@@ -379,18 +447,20 @@ export class OrdersService {
       await this.redis.invalidateTables();
     }
 
-    const enriched = this.enrichComanda({ ...closedComanda, payments: insertedPayments });
+    // Recibo, eventos e sync levam todos os pagamentos da venda (online + os do fechamento)
+    const allPayments = [...((comanda as any).payments ?? []), ...insertedPayments];
+    const enriched = this.enrichComanda({ ...closedComanda, payments: allPayments });
 
     if (dto.printReceipt !== false) {
-      this.printing.printReceipt(closedComanda, insertedPayments, total).catch((err) =>
+      this.printing.printReceipt(closedComanda, allPayments, total).catch((err) =>
         this.logger.warn(`Receipt print failed: ${err.message}`),
       );
     }
 
     this.natsPublisher.publishComandaClosed(enriched);
     this.wsPublisher.emitComandaClosed(enriched);
-    await this.sync.enqueue('comanda.closed', 'Comanda', comandaId, { ...enriched, payments: insertedPayments, total });
-    return { comanda: enriched, payments: insertedPayments, subtotal, total };
+    await this.sync.enqueue('comanda.closed', 'Comanda', comandaId, { ...enriched, payments: allPayments, total });
+    return { comanda: enriched, payments: allPayments, subtotal, total, alreadyPaid };
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -430,7 +500,12 @@ export class OrdersService {
     const discountAmount  = dv > 0 && dto.discountType  ? (dto.discountType  === 'percent' ? subtotal * dv / 100 : dv) : 0;
     const total = Math.max(0, subtotal + surchargeAmount - discountAmount - voucherDiscount - partnershipDiscount);
 
-    return { subtotal, surchargeAmount, discountAmount, voucher, voucherDiscount, partnership, partnershipDiscount, total };
+    // Comanda aberta só tem pagamento se o cliente pagou online (cardápio digital): não se cobra de novo
+    const alreadyPaid = (comanda.payments ?? []).reduce((s: number, p: any) => s + Number(p.amount), 0);
+    const due      = Math.max(0, total - alreadyPaid);
+    const overpaid = Math.max(0, alreadyPaid - total); // item cancelado depois de pago → estornar
+
+    return { subtotal, surchargeAmount, discountAmount, voucher, voucherDiscount, partnership, partnershipDiscount, total, alreadyPaid, due, overpaid };
   }
 
   /** Calcula o desconto de um voucher, aplicando suas condições (dia da semana,

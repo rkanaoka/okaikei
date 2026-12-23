@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { uuidv7 } from 'uuidv7';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
@@ -19,6 +20,10 @@ import { CardapioOrderWriterService, EnrichedOrderItem } from './cardapio-order-
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** PROCESSING parado há mais que isso (processo caiu no meio) pode ser retomado. */
 const STALE_PROCESSING_MS = 2 * 60 * 1000;
+/** Intervalo da conferência automática dos pagamentos em aberto. */
+const SWEEP_MS = 15_000;
+/** Só confere checkouts recentes (o Stripe encerra a sessão em no máximo 24h). */
+const SWEEP_WINDOW_MS = 26 * 60 * 60 * 1000;
 
 export type PublicPaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'CANCELED' | 'EXPIRED';
 
@@ -244,6 +249,36 @@ export class DigitalPaymentService {
     return { received: true, status: this.toPublic(updated).status };
   }
 
+  // ── Conferência automática ────────────────────────────────────────────────
+
+  private sweeping = false;
+
+  /**
+   * O pedido não pode depender de o celular voltar ao app: no Pix o cliente sai para o app do
+   * banco e o iOS pode descartar a aba. Vale também sem webhook configurado.
+   */
+  @Interval(SWEEP_MS)
+  async reconcileOpenPayments() {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const rows = await this.prisma.digitalPayment.findMany({
+        where: {
+          status: { in: ['PENDING', 'PROCESSING'] },
+          providerRef: { not: null },
+          createdAt: { gte: new Date(Date.now() - SWEEP_WINDOW_MS) },
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 50,
+      });
+      for (const record of rows) await this.reconcile(record);
+    } catch (err: any) {
+      this.logger.warn(`Conferência automática de pagamentos falhou: ${err?.message}`);
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
   // ── Núcleo ────────────────────────────────────────────────────────────────
 
   private async find(id: string) {
@@ -282,9 +317,17 @@ export class DigitalPaymentService {
     }
 
     if (st.state === 'FAILED' || st.state === 'EXPIRED' || st.state === 'CANCELED') {
+      // Sessão "expirada" antes do prazo foi encerrada por alguém (botão Cancelar do app), não venceu.
+      // A folga cobre o Stripe arredondar o prazo para o segundo anterior.
+      const canceled = st.state === 'EXPIRED' && Date.now() < record.expiresAt.getTime() - 5_000;
+      const reason = [canceled ? 'Cancelado pelo cliente.' : st.failureReason, st.declineReason].filter(Boolean).join(' ');
       await this.prisma.digitalPayment.updateMany({
         where: { id: record.id, status: 'PENDING' },
-        data: { status: st.state, providerPaymentId: st.providerPaymentId ?? null, failureReason: st.failureReason?.slice(0, 300) ?? null },
+        data: {
+          status: canceled ? 'CANCELED' : st.state,
+          providerPaymentId: st.providerPaymentId ?? null,
+          failureReason: reason.slice(0, 300) || null,
+        },
       });
       return this.find(record.id);
     }
@@ -340,9 +383,9 @@ export class DigitalPaymentService {
             customerName: record.customerName,
             notes: null,
             items,
-          });
+          }, record.id);
         } else {
-          await this.writer.insertItems(tx, finalComandaId, items);
+          await this.writer.insertItems(tx, finalComandaId, items, record.id);
         }
         // Taxa oferecida no pagamento online → registra na comanda o que o cliente pagou de
         // taxa (0 se desmarcou), para o caixa não cobrar de novo e o acerto dos garçons bater
@@ -354,6 +397,7 @@ export class DigitalPaymentService {
             comandaId: finalComandaId,
             method: methodCode,
             amount: record.amount,
+            digitalPaymentId: record.id,
             notes: `Cardápio digital · ${st.providerPaymentId ?? record.providerRef}`.slice(0, 200),
           },
         });
@@ -399,15 +443,55 @@ export class DigitalPaymentService {
     };
   }
 
+  private async tableLabels(rows: Array<{ tableId: string | null }>) {
+    const ids = [...new Set(rows.map((r) => r.tableId).filter(Boolean))] as string[];
+    const tables = await this.prisma.table.findMany({ where: { id: { in: ids } }, select: { id: true, label: true } });
+    return new Map(tables.map((t) => [t.id, t.label]));
+  }
+
+  /**
+   * Admin › Relatórios › Pedidos: pedidos online do período que não viraram venda (os PAID já são comandas).
+   * Só lê o banco — não consulta o provedor. `from`/`to` = yyyy-mm-dd no horário de Brasília.
+   */
+  async listUnfinished(from?: string, to?: string) {
+    const day = (d?: string) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
+    const gte = day(from) ? new Date(`${from}T00:00:00.000-03:00`) : undefined;
+    const lte = day(to) ? new Date(`${to}T23:59:59.999-03:00`) : undefined;
+    const rows = await this.prisma.digitalPayment.findMany({
+      where: { status: { not: 'PAID' }, createdAt: { gte, lte } },
+      orderBy: { createdAt: 'desc' },
+    });
+    const labelById = await this.tableLabels(rows);
+    return rows.map((r) => {
+      let status = r.status;
+      if (status === 'PENDING' || status === 'PROCESSING') {
+        // Aprovado mas não gravado = dinheiro recebido sem pedido; vencido sem retorno = ninguém confirmou o desfecho
+        if (r.failureReason?.startsWith('Aprovado')) status = 'ERROR';
+        else status = r.expiresAt.getTime() < Date.now() ? 'UNCONFIRMED' : 'PENDING';
+      }
+      return {
+        id: r.id,
+        status,
+        kind: r.kind,
+        amount: Number(r.amount),
+        serviceFee: Number(r.serviceFee),
+        customerName: r.customerName,
+        table: r.tableId ? labelById.get(r.tableId) ?? null : null,
+        items: r.items as unknown as EnrichedOrderItem[],
+        failureReason: r.failureReason,
+        providerPaymentId: r.providerPaymentId,
+        createdAt: r.createdAt.toISOString(),
+      };
+    });
+  }
+
   /** Admin: últimos pagamentos digitais (conferência). */
   async listRecent(limit = 50) {
     const rows = await this.prisma.digitalPayment.findMany({
       orderBy: { createdAt: 'desc' },
       take: Math.min(Math.max(limit, 1), 200),
     });
-    const tableIds = [...new Set(rows.map((r) => r.tableId).filter(Boolean))] as string[];
-    const tables = await this.prisma.table.findMany({ where: { id: { in: tableIds } }, select: { id: true, label: true } });
-    const labelById = new Map(tables.map((t) => [t.id, t.label]));
+    const labelById = await this.tableLabels(rows);
     return rows.map((r) => ({
       id: r.id,
       provider: r.provider,

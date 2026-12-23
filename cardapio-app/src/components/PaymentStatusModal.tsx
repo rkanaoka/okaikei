@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { pagamentosApi } from '../lib/api';
 import type { PaymentStatus } from '../lib/types';
-import type { PendingPayment } from '../lib/pendingPayment';
+import { openCheckout, type PendingPayment } from '../lib/pendingPayment';
 import { APP_MAX_WIDTH, C, FONT, RADIUS, SHADOW, formatPrice } from '../theme';
 
 // Resultado do pagamento digital ao voltar do checkout (ou ao reabrir o app com um pagamento
@@ -10,6 +10,7 @@ import { APP_MAX_WIDTH, C, FONT, RADIUS, SHADOW, formatPrice } from '../theme';
 
 const POLL_MS = 3000;
 const MAX_POLLS = 20; // ~1 min; Pix/3DS às vezes demoram alguns segundos
+const SLOW_POLL_MS = 8000; // depois disso segue consultando, mais devagar, enquanto a tela estiver aberta
 
 type View =
   | { kind: 'checking' }
@@ -30,9 +31,13 @@ interface Props {
 
 export default function PaymentStatusModal({ pending, onPaid, onSettled, onRetry, onClose, onViewComanda }: Props) {
   const [view, setView] = useState<View>({ kind: 'checking' });
+  const [verifying, setVerifying] = useState(false);
   const polls = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const settled = useRef(false);
+  const busy = useRef(false);
+  const alive = useRef(true);
+  const last = useRef<PaymentStatus | null>(null);
 
   const finish = useCallback((st: PaymentStatus) => {
     if (settled.current) return;
@@ -49,12 +54,17 @@ export default function PaymentStatusModal({ pending, onPaid, onSettled, onRetry
   }, [onPaid, onSettled]);
 
   const poll = useCallback(async () => {
+    if (busy.current || settled.current) return;
+    busy.current = true;
     window.clearTimeout(timer.current);
     try {
       const st = await pagamentosApi.get(pending.id);
       if (st.status !== 'PENDING') return finish(st);
+      last.current = st;
       polls.current += 1;
-      if (polls.current >= MAX_POLLS) { setView({ kind: 'waiting', status: st }); return; }
+      // Só quem acabou de concluir o pagamento vê o "Confirmando…"; quem voltou de outro jeito
+      // (botão voltar, reabriu o cardápio) já recebe as opções de continuar ou cancelar.
+      if (!pending.returned || polls.current >= MAX_POLLS) setView({ kind: 'waiting', status: st });
     } catch (err: any) {
       if (err?.response?.status === 404) {
         settled.current = true;
@@ -63,27 +73,39 @@ export default function PaymentStatusModal({ pending, onPaid, onSettled, onRetry
         return;
       }
       polls.current += 1;
-      if (polls.current >= MAX_POLLS) { setView({ kind: 'waiting', status: null }); return; }
+      if (polls.current >= MAX_POLLS) setView({ kind: 'waiting', status: last.current });
+    } finally {
+      busy.current = false;
     }
-    timer.current = window.setTimeout(poll, POLL_MS);
-  }, [pending.id, finish, onSettled]);
+    window.clearTimeout(timer.current);
+    if (alive.current && !settled.current) timer.current = window.setTimeout(poll, polls.current < MAX_POLLS ? POLL_MS : SLOW_POLL_MS);
+  }, [pending.id, pending.returned, finish, onSettled]);
 
   useEffect(() => {
-    let alive = true;
+    alive.current = true;
     (async () => {
       if (pending.canceled) {
         // Voltou do checkout sem pagar: encerra o checkout (se entrou pagamento antes, segue aprovado)
         try {
           const st = await pagamentosApi.cancel(pending.id);
-          if (!alive) return;
+          if (!alive.current) return;
           if (st.status !== 'PENDING') return finish(st);
         } catch { /* cai na consulta normal */ }
       }
-      if (alive) poll();
+      if (alive.current) poll();
     })();
-    return () => { alive = false; window.clearTimeout(timer.current); };
+    return () => { alive.current = false; window.clearTimeout(timer.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending.id]);
+
+  // O iOS pausa os temporizadores com o Safari em segundo plano (cliente no app do banco):
+  // consulta assim que a aba volta ou a internet reconecta.
+  useEffect(() => {
+    const now = () => { if (document.visibilityState === 'visible') poll(); };
+    document.addEventListener('visibilitychange', now);
+    window.addEventListener('online', now);
+    return () => { document.removeEventListener('visibilitychange', now); window.removeEventListener('online', now); };
+  }, [poll]);
 
   async function cancelPayment() {
     setView({ kind: 'checking' });
@@ -92,14 +114,14 @@ export default function PaymentStatusModal({ pending, onPaid, onSettled, onRetry
       if (st.status === 'PENDING') setView({ kind: 'waiting', status: st });
       else finish(st);
     } catch {
-      setView({ kind: 'waiting', status: null });
+      setView({ kind: 'waiting', status: last.current });
     }
   }
 
-  function checkAgain() {
-    polls.current = MAX_POLLS - 5; // mais ~15 s
-    setView({ kind: 'checking' });
-    poll();
+  async function checkAgain() {
+    setVerifying(true);
+    await poll();
+    setVerifying(false);
   }
 
   const card: React.CSSProperties = {
@@ -179,14 +201,15 @@ export default function PaymentStatusModal({ pending, onPaid, onSettled, onRetry
               Seu pedido <b>ainda não foi enviado</b> para a cozinha. Ele será enviado automaticamente quando o
               pagamento for aprovado. Se você não concluiu o pagamento, volte para a página de pagamento.
             </p>
-            <button type="button" style={primaryBtn} onClick={checkAgain}>Verificar novamente</button>
+            <button type="button" style={primaryBtn} onClick={checkAgain} disabled={verifying}>{verifying ? 'Verificando…' : 'Verificar novamente'}</button>
             {view.status?.checkoutUrl && (
               <button type="button" style={{ ...ghostBtn, color: C.primaryDark, fontWeight: 600 }}
-                onClick={() => window.location.assign(view.status!.checkoutUrl!)}>
+                onClick={() => openCheckout(view.status!.checkoutUrl!)}>
                 Voltar para o pagamento
               </button>
             )}
             <button type="button" style={ghostBtn} onClick={cancelPayment}>Cancelar pagamento</button>
+            {!view.status && <button type="button" style={ghostBtn} onClick={onClose}>Voltar ao cardápio</button>}
           </>
         )}
       </div>

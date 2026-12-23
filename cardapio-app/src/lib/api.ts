@@ -81,10 +81,11 @@ export const pedidosApi = {
 export const pagamentosApi = {
   /** Estado do pagamento digital (o restaurante confere no provedor se ainda pendente). */
   get(id: string): Promise<PaymentStatus> {
-    return http.get<PaymentStatus>(`/pagamentos/${id}`).then((r) => r.data);
+    // timeout: o iOS congela a aba em segundo plano; sem limite, a consulta poderia nunca terminar
+    return http.get<PaymentStatus>(`/pagamentos/${id}`, { timeout: 20_000 }).then((r) => r.data);
   },
   /** Cliente desistiu (voltou do checkout sem pagar). */
   cancel(id: string): Promise<PaymentStatus> {
-    return http.post<PaymentStatus>(`/pagamentos/${id}/cancelar`).then((r) => r.data);
+    return http.post<PaymentStatus>(`/pagamentos/${id}/cancelar`, undefined, { timeout: 25_000 }).then((r) => r.data);
   },
 };

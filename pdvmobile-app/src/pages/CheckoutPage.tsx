@@ -41,7 +41,7 @@ export default function CheckoutPage() {
   const [touched, setTouched] = useState(false);
   const [printReceipt, setPrintReceipt] = useState(true);
   const [asking, setAsking] = useState<Asking>(null);
-  const [result, setResult] = useState<{ number: number; total: number; change: number } | null>(null);
+  const [result, setResult] = useState<{ number: number; total: number; change: number; paidOnline: number } | null>(null);
 
   const nextKey = useRef(2);
   const seq = useRef(0);
@@ -78,25 +78,26 @@ export default function CheckoutPage() {
 
   useEffect(() => { api.paymentMethods().then(setMethods).catch((e) => setError(e.message)); }, []);
 
-  const totalC = preview ? toCents(preview.total) : 0;
+  const dueC = preview ? toCents(preview.due ?? preview.total) : 0;
+  const paidOnline = preview?.alreadyPaid ?? 0;
 
-  // Enquanto o operador não mexe nos valores, a 1ª forma acompanha o total
+  // Enquanto o operador não mexe nos valores, a 1ª forma acompanha o que falta pagar
   useEffect(() => {
     if (!preview || touched) return;
-    setLines((l) => [{ ...l[0], amount: totalC > 0 ? fromCents(totalC) : '' }]);
-  }, [preview, touched, totalC]);
+    setLines((l) => [{ ...l[0], amount: dueC > 0 ? fromCents(dueC) : '' }]);
+  }, [preview, touched, dueC]);
 
   const paidC = lines.reduce((s, l) => s + toCents(l.amount), 0);
-  const remainingC = Math.max(0, totalC - paidC);
+  const remainingC = Math.max(0, dueC - paidC);
   const cashC = lines.filter((l) => l.method === 'CASH').reduce((s, l) => s + toCents(l.amount), 0);
-  const overC = Math.max(0, paidC - totalC);
+  const overC = Math.max(0, paidC - dueC);
   const overOk = overC === 0 || cashC >= overC; // só dinheiro gera troco
   const open = comanda?.status === 'OPEN' || comanda?.status === 'PREPARING';
-  const canClose = !!preview && open && (totalC === 0 || (remainingC === 0 && overOk));
+  const canClose = !!preview && open && (dueC === 0 || (remainingC === 0 && overOk));
 
   /** Pagamentos enviados: o troco é descontado do dinheiro; linhas zeradas saem. */
   function paymentsToSend() {
-    if (totalC === 0) return [];
+    if (dueC === 0) return [];
     let change = overC;
     return lines.map((l) => {
       let c = toCents(l.amount);
@@ -115,12 +116,12 @@ export default function CheckoutPage() {
   };
   function split(n: number) {
     setTouched(true);
-    const each = Math.floor(totalC / n);
+    const each = Math.floor(dueC / n);
     setLines((l) => Array.from({ length: n }, (_, i) => ({
-      key: l[i]?.key ?? nextKey.current++, method: l[i]?.method ?? l[0].method, amount: fromCents(i === n - 1 ? totalC - each * (n - 1) : each),
+      key: l[i]?.key ?? nextKey.current++, method: l[i]?.method ?? l[0].method, amount: fromCents(i === n - 1 ? dueC - each * (n - 1) : each),
     })));
   }
-  const resetLines = () => { setTouched(false); setLines((l) => [{ ...l[0], amount: totalC > 0 ? fromCents(totalC) : '' }]); };
+  const resetLines = () => { setTouched(false); setLines((l) => [{ ...l[0], amount: dueC > 0 ? fromCents(dueC) : '' }]); };
   /** Mudou um ajuste: o total muda, então os valores voltam a acompanhá-lo. */
   const followTotal = () => { setTouched(false); setLines((l) => [l[0]]); };
 
@@ -135,7 +136,7 @@ export default function CheckoutPage() {
 
   async function close(code: string) {
     const change = overC / 100;
-    const total = totalC / 100;
+    const total = preview!.total;
     try {
       const r = await api.close(id, {
         ...adjustments, garcomCode: code, payments: paymentsToSend(), printReceipt,
@@ -145,13 +146,13 @@ export default function CheckoutPage() {
         partnershipGarcomCode: partnership?.garcomCode,
       });
       closed.current = true; seq.current++;
-      setAsking(null); setResult({ number: r.number, total: r.total, change });
+      setAsking(null); setResult({ number: r.number, total: r.total, change, paidOnline });
     } catch (e: any) {
       const err = e as ApiError;
       if (err.status === null || err.status >= 500) {
         // Sem resposta: confere se a conta chegou a fechar antes de deixar tentar de novo
         const now = await api.comanda(id).catch(() => null);
-        if (now?.status === 'CLOSED') { closed.current = true; seq.current++; setAsking(null); setResult({ number: now.number, total, change }); return; }
+        if (now?.status === 'CLOSED') { closed.current = true; seq.current++; setAsking(null); setResult({ number: now.number, total, change, paidOnline }); return; }
         if (!now) throw new Error('Sem resposta do servidor. Verifique a conexão e confira a comanda antes de tentar de novo.');
       }
       void refresh(); // o total pode ter mudado (item novo, voucher usado…)
@@ -166,6 +167,7 @@ export default function CheckoutPage() {
           <div style={{ fontSize: 56 }} aria-hidden="true">✅</div>
           <h1 style={{ fontSize: 22 }}>Comanda #{result.number} fechada</h1>
           <div style={{ fontSize: 30, fontWeight: 700, color: C.primaryDark }}>{money(result.total)}</div>
+          {result.paidOnline > 0 && <div style={{ fontSize: 14, color: C.textMuted }}>{money(result.paidOnline)} já tinham sido pagos online</div>}
           {result.change > 0.004 && <div style={{ background: '#FFF4E5', color: '#8A5300', borderRadius: RADIUS.md, padding: 14, fontSize: 20, fontWeight: 700 }}>Troco: {money(result.change)}</div>}
           <Button full onClick={() => navigate('/', { replace: true })}>Voltar às comandas</Button>
         </div>
@@ -205,6 +207,15 @@ export default function CheckoutPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 24, fontWeight: 700, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
                   <span>Total</span><span style={{ color: C.primaryDark }}>{money(preview.total)}</span>
                 </div>
+                {paidOnline > 0 && (
+                  <>
+                    {line('Já pago online', `− ${money(paidOnline)}`, C.success)}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 20, fontWeight: 700 }}>
+                      <span>Falta pagar</span><span>{money(dueC / 100)}</span>
+                    </div>
+                    {(preview.overpaid ?? 0) > 0.009 && <ErrorBox>Pago a mais online: {money(preview.overpaid!)}. Conferir o estorno.</ErrorBox>}
+                  </>
+                )}
               </>
             )}
           </section>
@@ -267,10 +278,10 @@ export default function CheckoutPage() {
               <h2 style={{ fontSize: 15 }}>Pagamento</h2>
               {touched && <button type="button" onClick={resetLines} style={{ background: 'none', border: 'none', color: C.primaryDark, fontWeight: 600, cursor: 'pointer', minHeight: 32 }}>Pagar tudo de uma vez</button>}
             </div>
-            {totalC === 0 && preview ? <div style={{ fontSize: 14, color: C.success, fontWeight: 600 }}>Nada a pagar — os descontos cobrem o total.</div> : (
+            {dueC === 0 && preview ? <div style={{ fontSize: 14, color: C.success, fontWeight: 600 }}>{paidOnline > 0 ? 'Nada a cobrar — o valor já foi pago online.' : 'Nada a pagar — os descontos cobrem o total.'}</div> : (
               <>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: C.textMuted, flexWrap: 'wrap' }}>
-                  Dividir em {[2, 3, 4, 5].map((n) => <Button key={n} small variant="ghost" disabled={!totalC} onClick={() => split(n)}>{n}</Button>)}
+                  Dividir em {[2, 3, 4, 5].map((n) => <Button key={n} small variant="ghost" disabled={!dueC} onClick={() => split(n)}>{n}</Button>)}
                 </div>
                 {lines.map((l, i) => (
                   <div key={l.key} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -288,14 +299,14 @@ export default function CheckoutPage() {
                 <Button variant="ghost" onClick={addLine}>+ Outra forma de pagamento</Button>
                 {remainingC > 0 && line('Falta pagar', money(remainingC / 100), C.danger)}
                 {overC > 0 && overOk && line('Troco', money(overC / 100), C.success)}
-                {overC > 0 && !overOk && <ErrorBox>O valor passa do total em {money(overC / 100)}. Só dinheiro gera troco.</ErrorBox>}
+                {overC > 0 && !overOk && <ErrorBox>O valor passa do que falta pagar em {money(overC / 100)}. Só dinheiro gera troco.</ErrorBox>}
               </>
             )}
           </section>
           <label style={{ ...card, display: 'flex', gap: 12, alignItems: 'center', cursor: 'pointer', fontSize: 14 }}>
             <input type="checkbox" checked={printReceipt} onChange={(e) => setPrintReceipt(e.target.checked)} style={{ width: 22, height: 22, accentColor: C.primary }} /> Imprimir recibo no caixa
           </label>
-          <Button full disabled={!canClose} onClick={() => setAsking('close')}>Fechar conta{preview ? ` · ${money(preview.total)}` : ''}</Button>
+          <Button full disabled={!canClose} onClick={() => setAsking('close')}>Fechar conta{preview ? ` · ${money(dueC / 100)}` : ''}</Button>
         </div>
       </main>
 
@@ -326,7 +337,7 @@ export default function CheckoutPage() {
           }} />
       )}
       {asking === 'close' && preview && (
-        <GarcomSheet title="Confirmar fechamento" confirmLabel={`Fechar ${money(preview.total)}`} onClose={() => setAsking(null)}
+        <GarcomSheet title="Confirmar fechamento" confirmLabel={`Fechar ${money(dueC / 100)}`} onClose={() => setAsking(null)}
           description={<>Comanda <b>#{comanda?.number}</b> · {comanda?.table?.label ?? 'sem mesa'}.{overC > 0 && overOk && <> Troco: <b>{money(overC / 100)}</b>.</>}</>}
           onConfirm={close} />
       )}

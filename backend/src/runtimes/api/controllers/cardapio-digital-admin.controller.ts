@@ -49,6 +49,13 @@ export class CardapioDigitalAdminController {
     return this.payments.testConnection(body?.provider);
   }
 
+  /** Usado pelo relatório de Pedidos — por isso a permissão é a de relatórios, não a do cardápio. */
+  @Get('pagamento/nao-concluidos')
+  @RequirePermission('relatorios')
+  pedidosNaoConcluidos(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.payments.listUnfinished(from, to);
+  }
+
   @Get('pagamento/historico')
   historicoPagamento(@Query('limit') limit?: string) {
     return this.payments.listRecent(Number(limit) || 50);

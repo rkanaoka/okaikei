@@ -16,7 +16,8 @@ const http: AxiosInstance = axios.create({
 
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem(AUTH_TOKEN_KEY);
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  // Quem já mandou o próprio token (ex.: administrador autorizando um estorno no Caixa) mantém o dele
+  if (token && !config.headers.Authorization) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
@@ -102,9 +103,27 @@ export const tablesApi = {
   saveQrSettings: (d: { accessHours: number }) => http.put('/tables/qr-settings', d) as unknown as Promise<{ accessHours: number; defaultAccessHours: number }>,
 };
 
+export type ComandaHistory = {
+  comanda: {
+    id: string; number: number; status: string; customerName: string | null; table: string | null;
+    openedAt: string; closedAt: string | null; closedBy: string | null; notes: string | null;
+  };
+  totals: { total: number; itemsTotal: number; discount: number; surcharge: number; paid: number; cancelled: number; overpaid: number };
+  items: Array<{
+    id: string; name: string; quantity: number; unitPrice: number; notes: string | null; origin: string | null;
+    orderedAt: string | null; sentAt: string | null; paidOnline: boolean; cancelled: boolean;
+    cancelledAt?: string; cancelledBy?: string | null; reason?: string | null;
+    authorizedBy?: string | null; refundedAmount?: number | null;
+  }>;
+  payments: Array<{ method: string; amount: number; at: string; refund: boolean; notes: string | null }>;
+  timeline: Array<{ at: string; type: string; description: string; actor?: string | null }>;
+};
+
 // ── Comandas / Orders ─────────────────────────────────────────────────────────
 export const comandasApi = {
   list:  (status?: string) => http.get('/comandas', { params: status ? { status } : {} }),
+  /** Ativas + fechadas desde a abertura do frente de caixa atual. */
+  currentSession: () => http.get('/comandas', { params: { caixa: 'atual' } }),
   get:   (id: string)      => http.get(`/comandas/${id}`),
 
   open: (d: { tableId?: string; customerName?: string; notes?: string }) =>
@@ -115,6 +134,18 @@ export const comandasApi = {
 
   removeItem: (id: string, itemId: string, d: { reasonId: string; garcomId: string }) =>
     http.delete(`/comandas/${id}/items/${itemId}`, { data: d }),
+
+  /** Item pago online: quanto volta ao cliente e a exclusão com estorno (só administrador). */
+  refundPreview: (id: string, itemId: string) =>
+    http.get(`/comandas/${id}/items/${itemId}/estorno`) as unknown as Promise<{ amount: number; serviceFee: number }>,
+  refundItem: (id: string, itemId: string, d: { reasonId: string; garcomId: string }, adminToken?: string) =>
+    http.post(`/comandas/${id}/items/${itemId}/estorno`, d, {
+      timeout: 60_000, // fala com o Stripe
+      headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {},
+    }) as unknown as Promise<{ refunded: number; sentNow: number }>,
+
+  /** Detalhamento da venda (permissão "relatorios"). */
+  history: (id: string) => http.get(`/comandas/${id}/history`) as unknown as Promise<ComandaHistory>,
 
   transferItems: (id: string, d: { itemIds: string[]; targetComandaId: string }) =>
     http.post(`/comandas/${id}/transfer-items`, d),
@@ -291,7 +322,15 @@ export type DigitalPaymentRow = {
   customerName: string | null; table: string | null; comandaId: string | null;
   providerPaymentId: string | null; failureReason: string | null; createdAt: string; paidAt: string | null;
 };
+/** Pedido online que não virou venda (relatório de Pedidos). */
+export type UnfinishedOnlineOrder = {
+  id: string; status: 'PENDING' | 'FAILED' | 'CANCELED' | 'EXPIRED' | 'ERROR' | 'UNCONFIRMED'; kind: string;
+  amount: number; serviceFee: number; customerName: string | null; table: string | null;
+  items: Array<{ name?: string; quantity: number; unitPrice: number; notes?: string | null }>;
+  failureReason: string | null; providerPaymentId: string | null; createdAt: string;
+};
 export const digitalPaymentApi = {
+  unfinished: (from: string, to: string) => http.get('/cardapio-digital/pagamento/nao-concluidos', { params: { from, to } }) as unknown as Promise<UnfinishedOnlineOrder[]>,
   get:     () => http.get('/cardapio-digital/pagamento') as unknown as Promise<{ settings: DigitalPaymentSettings; providers: { id: string; label: string }[] }>,
   save:    (d: DigitalPaymentSaveInput) => http.put('/cardapio-digital/pagamento', d) as unknown as Promise<DigitalPaymentSettings>,
   test:    (provider?: string) => http.post('/cardapio-digital/pagamento/testar', { provider }, { timeout: 30_000 }) as unknown as Promise<{ account: string; mode: 'test' | 'live' }>,

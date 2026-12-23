@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { comandasApi, syncApi } from '@/services/api';
 import { useSocketEvent, useJoinRoom } from '@/hooks/useSocket';
 import { WS_EVENTS } from '@/services/socket';
-import CashRegisterMenu from '@/components/CashRegisterMenu';
+import CashRegisterMenu, { CashSummary } from '@/components/CashRegisterMenu';
+import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import NewComandaModal from '@/components/NewComandaModal';
 
 const BRAND = { navy:'#0D1B2A', yellow:'#FFD60A', orange:'#FF6B2B', red:'#E63946', green:'#2DC653' };
@@ -112,21 +113,24 @@ export default function Painel() {
   const [syncStatus, setSyncStatus] = useState<any>(null);
   const [merging, setMerging]   = useState<string | null>(null);
   const [newComanda, setNewComanda] = useState(false);
+  // Frente de caixa aberto (vem do menu do caixa): undefined = carregando, null = nenhum
+  const [cash, setCash]         = useState<CashSummary | null | undefined>(undefined);
+  const { labelOf, colorOf }    = usePaymentMethods();
+  const sessionId = cash?.session.id;
 
   useJoinRoom('dashboard');
 
+  // Ativas + fechadas neste frente de caixa; os filtros só recortam essa lista
   const load = useCallback(async () => {
     try {
-      const status = (filter === 'active' || filter === '') ? undefined : filter;
-      let data: any = await comandasApi.list(status);
-      if (filter === 'active') data = data.filter((c:any) => c.status !== 'CLOSED' && c.status !== 'CANCELLED');
-      setComandas(data);
+      setComandas(await comandasApi.currentSession() as any);
       setLast(new Date());
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
-  }, [filter]);
+  }, []);
 
-  useEffect(() => { load(); const t = setInterval(load, 1800000); return () => clearInterval(t); }, [load]);
+  // sessionId: abrir/fechar o caixa (neste ou em outro terminal) troca a lista
+  useEffect(() => { load(); const t = setInterval(load, 600000); return () => clearInterval(t); }, [load, sessionId]);
 
   useEffect(() => {
     syncApi.status().then(setSyncStatus).catch(()=>{});
@@ -156,11 +160,16 @@ export default function Painel() {
   useSocketEvent(WS_EVENTS.COMANDA_CLOSED,  () => load());
   useSocketEvent(WS_EVENTS.SYNC_STATUS, setSyncStatus);
 
+  const visible = comandas.filter((c:any) =>
+    filter === 'active' ? c.status !== 'CLOSED' : filter === '' || c.status === filter);
+  // Vendas do caixa por forma de pagamento (inclui o pago online)
+  const salesMethods = (cash?.methods ?? []).filter((m) => m.sales > 0);
+
   const summary = {
     open:      comandas.filter(c=>c.status==='OPEN').length,
     preparing: comandas.filter(c=>c.status==='PREPARING').length,
     closed:    comandas.filter(c=>c.status==='CLOSED').length,
-    revenue:   comandas.filter(c=>c.status==='CLOSED').reduce((s:number,c:any)=>s+parseFloat(c.subtotal||0),0),
+    revenue:   cash?.totalVendas ?? 0,
   };
 
   return (
@@ -172,7 +181,7 @@ export default function Painel() {
         </div>
         <nav className="nav">
           <SyncBadge status={syncStatus} />
-          <CashRegisterMenu />
+          <CashRegisterMenu onSummary={setCash} />
           <Link to="/garcom" className="nav-btn">🧑‍🍳 Garçom</Link>
           <Link to="/admin" className="nav-btn">⚙️ Admin</Link>
           <button className="nav-btn icon-btn" onClick={load}>⟳</button>
@@ -191,7 +200,17 @@ export default function Painel() {
             <span className="chip-label">{c.label}</span>
           </div>
         ))}
+        {salesMethods.length > 0 && <div className="chip-divider" />}
+        {salesMethods.map((m) => (
+          <div key={m.method} className="chip chip-method" style={{ borderColor: colorOf(m.method) }}>
+            <span className="chip-val">{fmtBRL(m.sales)}</span>
+            <span className="chip-label">{labelOf(m.method)}</span>
+          </div>
+        ))}
       </div>
+      {cash === null && (
+        <div className="no-cash">Nenhum frente de caixa aberto. As comandas fechadas e as vendas aparecem depois que o caixa for aberto.</div>
+      )}
 
       <div className="filters">
         {FILTERS.map(f => (
@@ -206,7 +225,7 @@ export default function Painel() {
       <div className="main">
         {loading ? (
           <div className="empty"><div className="spinner" /></div>
-        ) : comandas.length === 0 ? (
+        ) : visible.length === 0 ? (
           <div className="empty">
             <div style={{ fontSize:60 }}>🍱</div>
             <div style={{ fontSize:18, fontWeight:700, color:'#888' }}>Nenhuma comanda</div>
@@ -214,7 +233,7 @@ export default function Painel() {
           </div>
         ) : filter === 'active' ? (
           <div className="table-groups">
-            {groupByTable(comandas).map(([table, list]) => {
+            {groupByTable(visible).map(([table, list]) => {
               const groupTotal = list.reduce((s, c) => s + comandaTotalWithGratuity(c), 0);
               return (
                 <div key={table} className="table-group">
@@ -236,7 +255,7 @@ export default function Painel() {
             })}
           </div>
         ) : (
-          <div className="grid">{comandas.map(c => <ComandaCard key={c.id} comanda={c} />)}</div>
+          <div className="grid">{visible.map(c => <ComandaCard key={c.id} comanda={c} />)}</div>
         )}
       </div>
 
@@ -258,6 +277,10 @@ export default function Painel() {
         .chip { flex-shrink:0; display:flex; flex-direction:column; align-items:center; padding:12px 20px; border-radius:14px; min-width:90px; }
         .chip-val { font-size:22px; font-weight:900; }
         .chip-label { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.5px; margin-top:2px; opacity:.8; }
+        .chip-divider { flex-shrink:0; width:2px; background:${BRAND.navy}18; margin:6px 2px; }
+        .chip-method { background:#fff; color:${BRAND.navy}; border:2px solid; }
+        .chip-method .chip-val { font-size:17px; }
+        .no-cash { margin:0 20px 12px; padding:10px 14px; border-radius:12px; background:#FFD60A22; color:#7a5a00; font-size:13px; font-weight:700; }
         .filters { display:flex; gap:8px; padding:0 20px 12px; overflow-x:auto; scrollbar-width:none; }
         .filters::-webkit-scrollbar { display:none; }
         .filter-btn { flex-shrink:0; padding:7px 18px; border-radius:999px; border:2px solid ${BRAND.navy}30; background:#fff; color:#666; font-weight:700; font-size:13px; cursor:pointer; transition:all .15s; }

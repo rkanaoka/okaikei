@@ -468,8 +468,13 @@ export class PrintingService {
       const v = comanda.discountType === 'percent' ? subtotal * dv / 100 : dv;
       parts.push(txt(`${'Desconto'.padEnd(23)}-${fmtBRL(v).trim()}\n`));
     }
+    const paidOnline = (comanda.payments ?? []).reduce((s: number, p: any) => s + Number(p.amount), 0);
     parts.push(
       line('='), CMD.BOLD_ON, txt(`${'TOTAL PARCIAL'.padEnd(23)}${fmtBRL(total)}\n`), CMD.BOLD_OFF,
+      ...(paidOnline > 0 ? [
+        txt(`${'Ja pago online'.padEnd(23)}-${fmtBRL(paidOnline).trim()}\n`),
+        CMD.BOLD_ON, txt(`${'FALTA PAGAR'.padEnd(23)}${fmtBRL(Math.max(0, total - paidOnline))}\n`), CMD.BOLD_OFF,
+      ] : []),
       line('='), CMD.ALIGN_CENTER,
       txt(`Documento sem valor fiscal\n`), txt(`Apenas para conferencia\n`),
       ticketEnding({ ...endCfg, cutMode: endCfg?.cutMode === 'none' ? 'none' : 'partial' }),

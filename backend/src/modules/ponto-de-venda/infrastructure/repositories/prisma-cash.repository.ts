@@ -44,8 +44,32 @@ export class PrismaCashRepository implements CashRepositoryPort {
     });
   }
 
+  /**
+   * Recebimentos do caixa: os lançados nele + os pagos online (sem caixa vinculado) no seu período.
+   * O período começa no fechamento do caixa anterior, para um pagamento feito com o caixa fechado
+   * não ficar fora de todos.
+   */
   async getSessionPayments(sessionId: string) {
-    return this.prisma.payment.findMany({ where: { cashSessionId: sessionId } });
+    const session = await this.prisma.cashSession.findUnique({ where: { id: sessionId } });
+    if (!session) return [];
+    const previous = await this.prisma.cashSession.findFirst({
+      where:   { id: { not: sessionId }, closedAt: { not: null, lte: session.openedAt } },
+      orderBy: { closedAt: 'desc' },
+    });
+    return this.prisma.payment.findMany({
+      where: {
+        OR: [
+          { cashSessionId: sessionId },
+          {
+            cashSessionId: null,
+            digitalPaymentId: { not: null },
+            paidAt: { gt: previous?.closedAt ?? session.openedAt, ...(session.closedAt ? { lte: session.closedAt } : {}) },
+          },
+        ],
+      },
+      include: { comanda: { select: { number: true, customerName: true, table: { select: { label: true } } } } },
+      orderBy: { paidAt: 'asc' },
+    });
   }
 
   async getSessionMovements(sessionId: string) {

@@ -13,7 +13,23 @@ export interface PendingPayment {
   savedAt: number;
   /** Voltou pelo "voltar" do checkout (cancel_url). */
   canceled?: boolean;
+  /** Voltou pelo redirecionamento de pagamento concluído (success_url). */
+  returned?: boolean;
 }
+
+let leftForCheckout = false;
+
+/** Sai do app para a página de pagamento. */
+export function openCheckout(url: string): void {
+  leftForCheckout = true;
+  window.location.assign(url);
+}
+
+// Ao voltar pelo botão/gesto do Safari, o iPhone restaura a página como ela estava na saída
+// (cache de "voltar"): o botão ficaria preso em "Abrindo pagamento…". Recarregar destrava.
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted && leftForCheckout) window.location.reload();
+});
 
 export function savePendingPayment(p: Omit<PendingPayment, 'savedAt'>): void {
   try { localStorage.setItem(KEY, JSON.stringify({ ...p, savedAt: Date.now() })); } catch { /* indisponível */ }
@@ -43,10 +59,10 @@ export function capturePaymentReturnFromUrl(): void {
   const canceled = params.get('cancelado') === '1';
   const current = getPendingPayment();
   if (current?.id === id) {
-    savePendingPayment({ ...current, canceled });
+    savePendingPayment({ ...current, canceled, returned: !canceled });
   } else if (/^[0-9a-f-]{36}$/i.test(id)) {
     // Aparelho sem o registro (ex.: outro navegador abriu o retorno): ainda dá para consultar
-    savePendingPayment({ id, kind: 'NEW', customerName: '', tableLabel: '', canceled });
+    savePendingPayment({ id, kind: 'NEW', customerName: '', tableLabel: '', canceled, returned: !canceled });
   }
   params.delete('pagamento');
   params.delete('cancelado');

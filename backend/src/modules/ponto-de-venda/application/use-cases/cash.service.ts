@@ -26,7 +26,8 @@ export class CashService {
     let hasDivergence = false;
     let total = 0;
     const methods = summary.methods.map((m) => {
-      const emCaixa = Number(counts[m.method] ?? 0);
+      // Pago online é confirmado pelo provedor: não há o que contar no fechamento
+      const emCaixa = m.online ? m.esperado : Number(counts[m.method] ?? 0);
       const diff    = emCaixa - m.esperado;
       if (Math.abs(diff) > 0.01) hasDivergence = true;
       total += diff;
@@ -68,9 +69,15 @@ export class CashService {
       this.paymentMethods.orderedCodes(),
     ]);
 
+    const cents = (v: number) => Math.round(v * 100) / 100;
     const salesByMethod: Record<string, number> = {};
+    const entriesByMethod: Record<string, any[]> = {};
     for (const p of payments) {
-      salesByMethod[p.method] = (salesByMethod[p.method] ?? 0) + Number(p.amount);
+      salesByMethod[p.method] = cents((salesByMethod[p.method] ?? 0) + Number(p.amount));
+      (entriesByMethod[p.method] ??= []).push({
+        at: p.paidAt, amount: Number(p.amount), online: !!p.digitalPaymentId,
+        comanda: p.comanda?.number ?? null, customer: p.comanda?.customerName ?? null, table: p.comanda?.table?.label ?? null,
+      });
     }
     const withdrawals    = movements.filter((m) => m.type === 'WITHDRAWAL').reduce((s, m) => s + Number(m.amount), 0);
     const reinforcements = movements.filter((m) => m.type === 'REINFORCEMENT').reduce((s, m) => s + Number(m.amount), 0);
@@ -81,13 +88,15 @@ export class CashService {
     const methods = codes
       .filter((m) => m === CASH_METHOD_CODE || (salesByMethod[m] ?? 0) > 0)
       .map((method) => {
-        const sales = salesByMethod[method] ?? 0;
+        const sales   = salesByMethod[method] ?? 0;
+        const entries = entriesByMethod[method] ?? [];
+        const online  = entries.length > 0 && entries.every((e) => e.online);
         if (method === CASH_METHOD_CODE) {
           const opening  = Number(session.openingAmount);
           const esperado = opening + sales - withdrawals + reinforcements;
-          return { method, sales, esperado, opening, withdrawals, reinforcements };
+          return { method, sales, esperado, opening, withdrawals, reinforcements, online: false, entries };
         }
-        return { method, sales, esperado: sales, opening: 0, withdrawals: 0, reinforcements: 0 };
+        return { method, sales, esperado: sales, opening: 0, withdrawals: 0, reinforcements: 0, online, entries };
       });
 
     return {
@@ -95,7 +104,8 @@ export class CashService {
       elapsedMinutes: Math.floor((Date.now() - session.openedAt.getTime()) / 60000),
       movements,
       methods,
-      totalEsperado: methods.reduce((s, m) => s + m.esperado, 0),
+      totalEsperado: cents(methods.reduce((s, m) => s + m.esperado, 0)),
+      totalVendas:   cents(methods.reduce((s, m) => s + m.sales, 0)),
     };
   }
 

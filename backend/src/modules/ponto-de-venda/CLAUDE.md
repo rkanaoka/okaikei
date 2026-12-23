@@ -77,5 +77,25 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
 - A totalização fica em `OrdersService.computeClosure`, usada por `closeComanda` e `previewClose` — não duplicar.
 - `closeComandaWithPayments` muda OPEN/PREPARING → CLOSED de forma atômica: fechamento simultâneo (Caixa e
   PDV mobile) é recusado com 409, sem pagamentos duplicados. Comanda cancelada não pode ser fechada.
+- **Pago online** (cardápio digital) já é um `Payment` na comanda aberta: o fechamento cobra só `due = total −
+  já pago` (`previewClose` devolve `alreadyPaid`/`due`/`overpaid`); os `payments` enviados somam `due` (vazio se 0).
+  Na junção, pagamento e taxa paga acompanham os itens para o destino. Transferir itens avulsos NÃO move pagamento.
+- **Troco** não vai para o servidor: Caixa e PDV mobile descontam o troco das linhas em dinheiro antes de enviar;
+  valor a mais em outra forma é bloqueado na tela.
 - `mergeInto(destino, origens)` junta comandas escolhidas (de qualquer mesa); `mergeTableComandas` junta as da mesa.
 
+## Frente de caixa
+- Tela inicial (`GET /comandas?caixa=atual`): todas as ativas + fechadas desde a abertura do caixa aberto.
+- Totais por forma (`CashService.getSummary`): pagamentos do caixa + pagos online (sem `cashSessionId`) desde o
+  fechamento do caixa anterior até o fechamento deste. Forma só com pagamentos online (`online: true`) não é contada
+  no fechamento (em caixa = esperado). `totalVendas` = soma das vendas; `totalEsperado` inclui fundo/reforços/retiradas.
+
+## Itens pagos e histórico da comanda
+- Item pago online tem `ComandaItem.digitalPaymentId`: `removeItem` e `transferItems` recusam (409). Só sai por
+  `removeRefundedItem`, chamado DEPOIS do estorno (`DigitalRefundService`, módulo cardapio-digital). Juntar comandas
+  continua permitido (o pagamento vai junto). Comanda fechada já não aceita alteração.
+- Exclusão é física em `comanda_items`, com retrato em `cancellations` (preço, hora do pedido, origem, estorno).
+  `GET /comandas` devolve `cancelledItems`.
+- Detalhamento da venda: `GET /comandas/:id/history` (permissão `relatorios`, `ComandaHistoryService`). Só o que não
+  se deduz das outras tabelas vai para `comanda_events` (transferência, troca de mesa, junção) — toda nova operação
+  que altere a comanda sem deixar rastro próprio deve gravar um evento.

@@ -41,6 +41,14 @@ Comanda sem itens (`hasNoItems`: todos cancelados) vale **zero** em todos eles, 
 registrado (pedido pago antes no cardápio digital e cancelado). Os `Payment` não são apagados: o estorno é
 feito na operadora, e a tela Pedidos sinaliza "Pago sem itens — conferir estorno".
 
+## Relatório de Pedidos (`Pedidos.tsx`)
+Lista comandas de qualquer situação + pedidos online não concluídos. **Faturamento** = só pagamento confirmado
+(fechadas + pago online em comanda aberta); **Em aberto** = o que falta receber das abertas; canceladas e online
+não concluídos aparecem riscados/sem valor e nunca somam. Comanda fechada entra pela data de fechamento; as demais,
+pela abertura. Dashboard e Faturamento por dia continuam contando só as fechadas.
+
+Detalhe do pedido mostra também os itens cancelados (riscados) e o botão **Detalhamento da venda**
+(`components/SaleDetailModal.tsx`: itens com horários, pagamentos/estornos e linha do tempo das alterações).
 ## Convenções
 - Importar sempre de `./shared` para componentes e constantes comuns
 - Cada componente é default export e recebe zero props (dados via API)

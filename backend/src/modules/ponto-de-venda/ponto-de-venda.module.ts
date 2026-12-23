@@ -28,6 +28,7 @@ import { MenuExportService }     from './application/use-cases/menu-export.servi
 import { MenuTemplatesService }  from './application/use-cases/menu-templates.service';
 import { OptionGroupsService }   from './application/use-cases/option-groups.service';
 import { OrdersService }         from './application/use-cases/orders.service';
+import { ComandaHistoryService } from './application/use-cases/comanda-history.service';
 import { TablesService }         from './application/use-cases/tables.service';
 import { CashService }           from './application/use-cases/cash.service';
 import { VouchersService }       from './application/use-cases/vouchers.service';
@@ -97,6 +98,7 @@ import { PaymentMethodsController } from '@/runtimes/api/controllers/payment-met
     MenuTemplatesService,
     OptionGroupsService,
     OrdersService,
+    ComandaHistoryService,
     TablesService,
     CashService,
     VouchersService,

@@ -273,6 +273,10 @@ model ComandaItem {
   status     OrderItemStatus @default(PENDING)
   sentAt     DateTime?       @map("sent_at")
   createdAt  DateTime        @default(now()) @map("created_at")
+  // Quem lançou ("PDV", "Cardápio digital"); nulo nos itens antigos
+  origin     String?         @db.VarChar(100)
+  // Item quitado online: só pode ser excluído/transferido com estorno (ver OrdersService)
+  digitalPaymentId String?   @map("digital_payment_id") @db.Uuid
 
   comanda  Comanda  @relation(fields: [comandaId], references: [id], onDelete: Cascade)
   menuItem MenuItem @relation(fields: [menuItemId], references: [id])
@@ -326,6 +330,8 @@ model Payment {
   paidAt        DateTime      @default(now()) @map("paid_at")
   createdAt     DateTime      @default(now()) @map("created_at")
   cashSessionId String?       @map("cash_session_id") @db.Uuid
+  // Pagamento online que originou o lançamento (amount = pago − estornado)
+  digitalPaymentId String?    @map("digital_payment_id") @db.Uuid
 
   comanda     Comanda      @relation(fields: [comandaId], references: [id], onDelete: Cascade)
   cashSession CashSession? @relation(fields: [cashSessionId], references: [id])
@@ -374,13 +380,37 @@ model Cancellation {
   quantity  Int      @default(1)
   amount    Decimal  @db.Decimal(10, 2)
   createdAt DateTime @default(now()) @map("created_at")
+  // Retrato do item para o histórico da venda (nulo em cancelamentos antigos)
+  unitPrice Decimal?  @map("unit_price") @db.Decimal(10, 2)
+  notes     String?   @db.VarChar(300)
+  orderedAt DateTime? @map("ordered_at")
+  origin    String?   @db.VarChar(100)
+  // Item pago online: estorno feito junto com o cancelamento
+  digitalPaymentId String?  @map("digital_payment_id") @db.Uuid
+  refundedAmount   Decimal? @map("refunded_amount") @db.Decimal(10, 2)
+  refundRef        String?  @map("refund_ref") @db.VarChar(255)
+  authorizedBy     String?  @map("authorized_by") @db.VarChar(100)
 
   reason CancellationReason @relation(fields: [reasonId], references: [id])
   garcom Garcom?            @relation(fields: [garcomId], references: [id])
 
   @@index([reasonId])
   @@index([garcomId])
+  @@index([comandaId])
   @@map("cancellations")
+}
+
+// Alterações da comanda que não se deduzem de outras tabelas (transferência, troca de mesa, junção)
+model ComandaEvent {
+  id          String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  comandaId   String   @map("comanda_id") @db.Uuid
+  type        String   @db.VarChar(30)
+  description String   @db.VarChar(500)
+  actor       String?  @db.VarChar(100)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([comandaId])
+  @@map("comanda_events")
 }
 
 // ─── Motivos de Desconto ──────────────────────────────────────────────────────
@@ -944,6 +974,7 @@ model DigitalPayment {
   serviceFee        Decimal   @default(0) @map("service_fee") @db.Decimal(10, 2)
   // % sugerido quando o cliente iniciou o pagamento; null = taxa desligada no admin (fica para o caixa)
   serviceFeePercent Decimal?  @map("service_fee_percent") @db.Decimal(5, 2)
+  refundedAmount    Decimal   @default(0) @map("refunded_amount") @db.Decimal(10, 2)
   currency          String    @default("brl") @db.VarChar(3)
   providerRef       String?   @unique @map("provider_ref") @db.VarChar(255)  // Stripe: Checkout Session id
   providerPaymentId String?   @map("provider_payment_id") @db.VarChar(255)   // Stripe: PaymentIntent id

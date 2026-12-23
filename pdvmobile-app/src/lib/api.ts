@@ -21,6 +21,8 @@ export interface Comanda {
 export interface Preview {
   subtotal: number; serviceFee: number; discount: number; voucherCode: string | null; voucherDiscount: number;
   partnershipCode: string | null; partnershipDiscount: number; total: number;
+  /** Já pago online pelo cliente; `due` é o que falta cobrar. Ausentes em servidor desatualizado. */
+  alreadyPaid?: number; due?: number; overpaid?: number;
 }
 export interface PaymentMethod { code: string; label: string; color: string }
 export interface Voucher { id: string; code: string; status: string }

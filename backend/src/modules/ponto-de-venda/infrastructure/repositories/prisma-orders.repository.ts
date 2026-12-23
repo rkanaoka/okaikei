@@ -1,6 +1,6 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '@/shared/infrastructure/database/prisma.service';
-import { OrdersRepositoryPort } from '@/modules/ponto-de-venda/domain/repositories/orders-repository.port';
+import { CancelItemRecord, OrdersRepositoryPort } from '@/modules/ponto-de-venda/domain/repositories/orders-repository.port';
 import { ComandaStatus } from '@prisma/client';
 import { uuidv7 } from 'uuidv7';
 
@@ -20,6 +20,19 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
   async findMany(filter?: { status?: ComandaStatus }) {
     return this.prisma.comanda.findMany({
       where:   filter?.status ? { status: filter.status } : {},
+      include: COMANDA_INCLUDE,
+      orderBy: { openedAt: 'desc' },
+    });
+  }
+
+  async findActiveAndClosedSince(since: Date | null) {
+    return this.prisma.comanda.findMany({
+      where: {
+        OR: [
+          { status: { in: ['OPEN', 'PREPARING'] } },
+          ...(since ? [{ status: 'CLOSED' as ComandaStatus, closedAt: { gte: since } }] : []),
+        ],
+      },
       include: COMANDA_INCLUDE,
       orderBy: { openedAt: 'desc' },
     });
@@ -70,7 +83,7 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
   }
 
   async addItems(comandaId: string, items: Array<{
-    id: string; menuItemId: string; quantity: number; unitPrice: number; notes?: string;
+    id: string; menuItemId: string; quantity: number; unitPrice: number; notes?: string; origin?: string;
   }>) {
     await this.prisma.comandaItem.createMany({
       data: items.map((i) => ({ ...i, comandaId })),
@@ -114,24 +127,87 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
     return this.prisma.cancellationReason.findUnique({ where: { id: reasonId } });
   }
 
-  async cancelItemWithRecord(data: {
-    itemId: string; comandaId: string; reasonId: string; garcomId: string; itemName: string;
-    quantity: number; amount: number;
-  }) {
-    await this.prisma.$transaction([
-      this.prisma.cancellation.create({
+  async cancelItemWithRecord(data: CancelItemRecord) {
+    const { itemId, refund, ...record } = data;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.cancellation.create({
         data: {
-          id:        uuidv7(),
-          reasonId:  data.reasonId,
-          comandaId: data.comandaId,
-          garcomId:  data.garcomId,
-          itemName:  data.itemName,
-          quantity:  data.quantity,
-          amount:    data.amount,
+          id: uuidv7(),
+          ...record,
+          ...(refund ? {
+            digitalPaymentId: refund.digitalPaymentId,
+            refundedAmount:   refund.amount,
+            refundRef:        refund.ref,
+            authorizedBy:     refund.authorizedBy,
+          } : {}),
         },
+      });
+      // Falha se outro terminal já excluiu o item (desfaz o registro acima)
+      await tx.comandaItem.delete({ where: { id: itemId } });
+      if (!refund) return;
+
+      await tx.digitalPayment.update({
+        where: { id: refund.digitalPaymentId },
+        data:  { refundedAmount: { increment: refund.amount } },
+      });
+      // O lançamento na comanda passa a ser o líquido; zerado, sai (o histórico fica no cancelamento)
+      const payment = await tx.payment.findFirst({ where: { digitalPaymentId: refund.digitalPaymentId } });
+      if (payment) {
+        const left = Math.round((Number(payment.amount) - refund.amount) * 100) / 100;
+        if (left > 0) await tx.payment.update({ where: { id: payment.id }, data: { amount: left } });
+        else await tx.payment.delete({ where: { id: payment.id } });
+      }
+      // Taxa paga online e devolvida deixa de constar na comanda
+      if (refund.serviceFee > 0) {
+        const c = await tx.comanda.findUnique({
+          where: { id: data.comandaId }, select: { surchargeType: true, surchargeValue: true },
+        });
+        if (c?.surchargeType === 'fixed') {
+          const value = Math.max(0, Math.round((Number(c.surchargeValue ?? 0) - refund.serviceFee) * 100) / 100);
+          await tx.comanda.update({ where: { id: data.comandaId }, data: { surchargeValue: value } });
+        }
+      }
+    });
+  }
+
+  async createEvent(data: { comandaId: string; type: string; description: string; actor?: string | null }) {
+    await this.prisma.comandaEvent.create({
+      data: { id: uuidv7(), ...data, description: data.description.slice(0, 500) },
+    });
+  }
+
+  async findHistory(comandaId: string) {
+    const comanda = await this.prisma.comanda.findUnique({
+      where:   { id: comandaId },
+      include: { ...COMANDA_INCLUDE, items: { include: { menuItem: true }, orderBy: { createdAt: 'asc' as const } } },
+    });
+    if (!comanda) return null;
+    const [cancellations, events] = await Promise.all([
+      this.prisma.cancellation.findMany({
+        where: { comandaId }, include: { reason: true, garcom: true }, orderBy: { createdAt: 'asc' },
       }),
-      this.prisma.comandaItem.delete({ where: { id: data.itemId } }),
+      this.prisma.comandaEvent.findMany({ where: { comandaId }, orderBy: { createdAt: 'asc' } }),
     ]);
+    const linked = [...comanda.items, ...comanda.payments, ...cancellations]
+      .map((r) => r.digitalPaymentId).filter(Boolean) as string[];
+    const online = await this.prisma.digitalPayment.findMany({
+      where:   { status: 'PAID', OR: [{ comandaId }, { id: { in: linked } }] },
+      orderBy: { paidAt: 'asc' },
+    });
+    // Pagamento que foi junto numa junção de comandas não conta mais aqui
+    const moved = new Set((await this.prisma.payment.findMany({
+      where:  { digitalPaymentId: { in: online.map((p) => p.id) }, comandaId: { not: comandaId } },
+      select: { digitalPaymentId: true },
+    })).map((p) => p.digitalPaymentId));
+    return { comanda, cancellations, events, online: online.filter((p) => !moved.has(p.id)) };
+  }
+
+  async findCancellationsByComandas(comandaIds: string[]) {
+    return this.prisma.cancellation.findMany({
+      where:   { comandaId: { in: comandaIds } },
+      include: { reason: { select: { label: true } }, garcom: { select: { name: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
   async createCancellationRecord(data: {
@@ -226,17 +302,49 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
     return this.prisma.discountReason.findUnique({ where: { id } });
   }
 
-  async mergeComandas(targetId: string, sourceIds: string[], notes: string) {
+  async mergeComandas(targetId: string, sourceIds: string[], notes: string, actor?: string | null) {
     return this.prisma.$transaction(async (tx) => {
+      // Numa comanda aberta, gorjeta fixa = taxa paga online. Se os dois lados têm, as duas se somam.
+      // (Sem gorjeta no destino, o fechamento sugere o percentual sobre tudo e o já pago é descontado.)
+      const surcharge = { surchargeType: true, surchargeValue: true } as const;
+      const target = await tx.comanda.findUnique({ where: { id: targetId }, select: surcharge });
+      let paidFee = target?.surchargeType === 'fixed' ? Number(target.surchargeValue ?? 0) : null;
+
+      const numbers = await tx.comanda.findMany({
+        where: { id: { in: [targetId, ...sourceIds] } }, select: { id: true, number: true },
+      });
+      const numberOf = new Map(numbers.map((c) => [c.id, c.number]));
+
       for (const sourceId of sourceIds) {
+        const moving = await tx.comandaItem.findMany({
+          where: { comandaId: sourceId }, include: { menuItem: { select: { name: true } } },
+        });
+        const list = moving.map((i) => `${i.quantity}x ${i.menuItem.name}`).join(', ') || 'sem itens';
+        await tx.comandaEvent.createMany({
+          data: [
+            { id: uuidv7(), comandaId: targetId, type: 'MERGE_IN', actor,
+              description: `Juntou a comanda #${numberOf.get(sourceId)}: ${list}`.slice(0, 500) },
+            { id: uuidv7(), comandaId: sourceId, type: 'MERGE_OUT', actor,
+              description: `Itens movidos para a comanda #${numberOf.get(targetId)}: ${list}`.slice(0, 500) },
+          ],
+        });
         await tx.comandaItem.updateMany({
           where: { comandaId: sourceId },
           data:  { comandaId: targetId },
         });
+        // O que foi pago online acompanha os itens: senão o destino cobraria de novo
+        await tx.payment.updateMany({ where: { comandaId: sourceId }, data: { comandaId: targetId } });
+        if (paidFee !== null) {
+          const source = await tx.comanda.findUnique({ where: { id: sourceId }, select: surcharge });
+          if (source?.surchargeType === 'fixed') paidFee += Number(source.surchargeValue ?? 0);
+        }
         await tx.comanda.update({
           where: { id: sourceId },
           data:  { status: 'CANCELLED' as ComandaStatus, notes },
         });
+      }
+      if (paidFee !== null) {
+        await tx.comanda.update({ where: { id: targetId }, data: { surchargeValue: Math.round(paidFee * 100) / 100 } });
       }
       return tx.comanda.findUnique({ where: { id: targetId }, include: COMANDA_INCLUDE });
     });

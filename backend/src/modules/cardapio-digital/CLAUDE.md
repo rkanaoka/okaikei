@@ -45,11 +45,21 @@ Mesas configuradas pagam pelo celular ANTES do pedido ir para a cozinha/bar.
 - Fluxo: `POST /cardapio/pedido` (ou `/comanda/:token/items`) de mesa coberta → **202** `{ paymentRequired, paymentId, checkoutUrl }`.
   Os itens (preço calculado aqui) ficam em `digital_payments` (status PENDING); nada é criado na comanda.
   O app redireciona ao Stripe Checkout; volta em `/?pagamento=<id>` (ou `&cancelado=1`) e consulta `GET /cardapio/pagamentos/:id`.
-- Aprovação (webhook OU consulta do app, o que vier primeiro): relê a sessão no Stripe (fonte da verdade), confere o valor,
+- **Conferência automática** (`reconcileOpenPayments`, a cada 15 s, checkouts das últimas 26h): o pedido não depende
+  de o celular voltar (Pix pago no app do banco, aba descartada pelo iOS) nem do webhook.
+- cardapio-app / iPhone: sair para o checkout só por `openCheckout` (`lib/pendingPayment.ts`) — ao "voltar", o Safari
+  restaura a página como estava e o `pageshow` recarrega. A tela de status nunca para de consultar e reconsulta ao
+  voltar para a aba; "Confirmando…" só para quem chegou pelo `success_url`, os demais veem as opções.
+- Aprovação (webhook, consulta do app OU conferência automática, o que vier primeiro): relê a sessão no Stripe (fonte da verdade), confere o valor,
   claim atômico PENDING→PROCESSING, e numa transação cria comanda/itens + `Payment` (forma `STRIPE`, criada automaticamente)
   + marca PAID; depois imprime/envia à produção (`CardapioOrderWriterService.dispatchToKitchen`). Itens extras numa comanda
   que foi fechada durante o pagamento → abre comanda nova (já está pago).
 - Recusado/expirado/cancelado → FAILED/EXPIRED/CANCELED; o app avisa que o pedido NÃO foi enviado (carrinho preservado).
+  Sessão encerrada ANTES do prazo = cancelamento (`CANCELED`), não `EXPIRED` (o Stripe devolve "expired" nos dois casos).
+  Recusa/bloqueio de cartão não encerra o checkout: o motivo (`declineReason`) é lido quando a sessão termina sem
+  pagamento e fica em `failure_reason`.
+- `GET /cardapio-digital/pagamento/nao-concluidos?from&to` (permissão `relatorios`): não pagos do período, usados em
+  Admin › Relatórios › Pedidos. Não consulta o Stripe; vencido sem retorno aparece como `UNCONFIRMED`.
 - Nova integração: implementar `DigitalPaymentProvider` (`application/contracts/digital-payment-provider.port.ts`) em
   `infrastructure/payment-providers/` e incluir no factory `DIGITAL_PAYMENT_PROVIDERS` do módulo.
 - Taxa de serviço sugerida (config `serviceFee: { enabled, percent }`, padrão desligada/10%): o app recebe o % em
@@ -62,6 +72,12 @@ Mesas configuradas pagam pelo celular ANTES do pedido ir para a cozinha/bar.
   pagas (0 se recusou) — o caixa não cobra de novo e o acerto dos garçons usa esse valor. Percentual já definido pelo
   operador na comanda não é sobrescrito. Taxa desligada → só os itens; a taxa fica para o caixa (como antes).
 - Descontos de fechamento NÃO entram no pagamento online.
+
+- **Estorno de item pago** (`DigitalRefundService`; `GET/POST /comandas/:id/items/:itemId/estorno`, POST só `ADMIN`):
+  devolve no Stripe item + taxa paga sobre ele, depois exclui o item; `payments.amount` passa a ser o líquido (zerado,
+  é apagado) e `digital_payments.refunded_amount` acumula. Antes de estornar compara com o que o Stripe já devolveu,
+  então repetir após falha (ou estornar antes pelo painel) não devolve duas vezes. Chave restrita (`rk_`) precisa de
+  escrita em Refunds.
 
 ## Vitrine do app (Admin > Cardápio > Cardápio digital)
 `CardapioDigitalSettingsService` guarda boas-vindas, ofertas, destaques ("mais pedidos"),

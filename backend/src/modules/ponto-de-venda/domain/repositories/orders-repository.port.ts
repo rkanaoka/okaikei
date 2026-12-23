@@ -2,6 +2,23 @@ import { ComandaStatus } from '@prisma/client';
 
 export const ORDERS_REPOSITORY_PORT = Symbol('OrdersRepositoryPort');
 
+/** Devolução ao cliente que acompanha a exclusão de um item pago online. */
+export interface ItemRefund {
+  digitalPaymentId: string;
+  /** Total devolvido (item + taxa), em reais. */
+  amount: number;
+  serviceFee: number;
+  ref: string | null;
+  authorizedBy: string;
+}
+
+export interface CancelItemRecord {
+  itemId: string; comandaId: string; reasonId: string; garcomId: string; itemName: string;
+  quantity: number; amount: number;
+  unitPrice: number; notes: string | null; orderedAt: Date; origin: string | null;
+  refund?: ItemRefund;
+}
+
 export interface OrdersRepositoryPort {
   // Comandas
   findMany(filter?: { status?: ComandaStatus }): Promise<any[]>;
@@ -23,7 +40,7 @@ export interface OrdersRepositoryPort {
   // Items
   findMenuItemById(menuItemId: string): Promise<any | null>;
   addItems(comandaId: string, items: Array<{
-    id: string; menuItemId: string; quantity: number; unitPrice: number; notes?: string;
+    id: string; menuItemId: string; quantity: number; unitPrice: number; notes?: string; origin?: string;
   }>): Promise<any[]>;
   markItemsSent(ids: string[]): Promise<void>;
   getItemsWithMenu(comandaId: string): Promise<any[]>;
@@ -33,10 +50,11 @@ export interface OrdersRepositoryPort {
 
   // Cancellation
   findCancellationReasonById(reasonId: string): Promise<any | null>;
-  cancelItemWithRecord(data: {
-    itemId: string; comandaId: string; reasonId: string; garcomId: string; itemName: string;
-    quantity: number; amount: number;
-  }): Promise<void>;
+  cancelItemWithRecord(data: CancelItemRecord): Promise<void>;
+  findActiveAndClosedSince(since: Date | null): Promise<any[]>;
+  createEvent(data: { comandaId: string; type: string; description: string; actor?: string | null }): Promise<void>;
+  findHistory(comandaId: string): Promise<any | null>;
+  findCancellationsByComandas(comandaIds: string[]): Promise<any[]>;
   createCancellationRecord(data: {
     id: string; comandaId: string; reasonId: string; note?: string; cancelledAt: Date;
   }): Promise<void>;
@@ -64,5 +82,5 @@ export interface OrdersRepositoryPort {
   findDiscountReasonById(id: string): Promise<any | null>;
 
   // Merge
-  mergeComandas(targetId: string, sourceIds: string[], notes: string): Promise<any>;
+  mergeComandas(targetId: string, sourceIds: string[], notes: string, actor?: string | null): Promise<any>;
 }
