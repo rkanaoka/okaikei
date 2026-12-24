@@ -19,6 +19,8 @@ import MotivosCancelamento  from './admin/MotivosCancelamento';
 import MotivosDesconto      from './admin/MotivosDesconto';
 import Vouchers             from './admin/Vouchers';
 import Parcerias            from './admin/Parcerias';
+import Clientes             from './admin/Clientes';
+import Fidelidade           from './admin/Fidelidade';
 import ModelosImpressao     from './admin/ModelosImpressao';
 import ConfigLoja           from './admin/ConfigLoja';
 import GerarEtiquetas       from './admin/GerarEtiquetas';
@@ -40,7 +42,7 @@ type SectionId =
   | 'dashboard'
   | 'cardapio' | 'cardapio-categorias' | 'cardapio-digital'
   | 'fin-pagamentos' | 'fin-gorjetas' | 'fin-frentes-caixa'
-  | 'rel-clientes'   | 'rel-cupons' | 'rel-parcerias'
+  | 'rel-clientes'   | 'rel-fidelidade' | 'rel-cupons' | 'rel-parcerias'
   | 'rel-itens'      | 'rel-faturamento' | 'rel-pedidos' | 'rel-tempo' | 'rel-faturamento-notion' | 'rel-extrato-notion'
   | 'estoque-itens' | 'estoque-categorias' | 'estoque-fornecedores' | 'estoque-etiquetas' | 'estoque-codigo-barras'
   | 'fiscal-config' | 'fiscal-modelos' | 'fiscal-itens' | 'fiscal-notas'
@@ -65,6 +67,7 @@ const NAV: Array<
   ]},
   { type:'group', label:'Relacionamentos', icon:'👥', permission:'relacionamentos', items:[
     { id:'rel-clientes',  label:'Cadastro de clientes' },
+    { id:'rel-fidelidade', label:'Fidelidade' },
     { id:'rel-cupons',    label:'Vouchers' },
     { id:'rel-parcerias', label:'Parcerias' },
   ]},
@@ -112,7 +115,8 @@ function renderSection(id: SectionId) {
     case 'fin-pagamentos':      return <FormasPagamento />;
     case 'fin-gorjetas':        return <AcertoGarcons />;
     case 'fin-frentes-caixa':   return <FrentesCaixa />;
-    case 'rel-clientes':        return <EmptyPlaceholder icon="👤" title="Cadastro de Clientes" subtitle="Módulo em desenvolvimento" />;
+    case 'rel-clientes':        return <Clientes />;
+    case 'rel-fidelidade':      return <Fidelidade />;
     case 'rel-cupons':          return <Vouchers />;
     case 'rel-parcerias':       return <Parcerias />;
     case 'rel-itens':           return <ItensVendidos />;

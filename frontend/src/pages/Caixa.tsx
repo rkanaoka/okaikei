@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { comandasApi, authApi, AUTH_TOKEN_KEY, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi, printApi } from '@/services/api';
+import { comandasApi, authApi, AUTH_TOKEN_KEY, reasonsApi, menuApi, tablesApi, vouchersApi, garconsApi, partnershipsApi, printApi, LoyaltyChoices, LoyaltyPreview } from '@/services/api';
 import CurrencyInput from '@/components/CurrencyInput';
 import MenuItemPicker from '@/components/MenuItemPicker';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import FiscalNfcePanel from '@/components/FiscalNfcePanel';
+import LoyaltyPanel from '@/components/LoyaltyPanel';
 
 const BRAND = { navy:'#0D1B2A', yellow:'#FFD60A', orange:'#FF6B2B', red:'#E63946', green:'#2DC653', navyLight:'#1A2E44', cream:'#FFF8F0' };
 const fmtBRL = (v:any) => `R$ ${parseFloat(v||0).toFixed(2).replace('.',',')}`;
@@ -137,6 +138,12 @@ export default function Caixa() {
   const [partnershipLookupError, setPartnershipLookupError]   = useState('');
   const [partnershipLookupLoading, setPartnershipLookupLoading] = useState(false);
   const [appliedPartnership, setAppliedPartnership]           = useState<any>(null);
+
+  // Fidelidade do cliente identificado: o servidor calcula (prévia do fechamento), a tela só escolhe resgates
+  const [loyaltyChoices, setLoyaltyChoices] = useState<LoyaltyChoices>({ cashback: [], rewardIds: [] });
+  const [loyaltyPreview, setLoyaltyPreview] = useState<LoyaltyPreview | null>(null);
+  const [loyaltyBusy, setLoyaltyBusy]       = useState(false);
+  const [loyaltyError, setLoyaltyError]     = useState('');
 
   // Gorjeta compulsória de 10% aplicada por padrão; caixa pode remover ou editar (% ou R$)
   const [surcharge, setSurcharge] = useState<{ type: 'percent'|'fixed'|''; value: string }>({ type:'percent', value:'10' });
@@ -291,9 +298,11 @@ export default function Caixa() {
     return Math.max(0, Math.min(subtotal, total));
   })();
   const surchVal   = surcharge.type && parseFloat(surcharge.value) > 0
-    ? (surcharge.type === 'percent' ? subtotal * parseFloat(surcharge.value) / 100 : parseFloat(surcharge.value))
+    // serviceFeeBase: só os itens que cobram taxa de serviço, como no fechamento
+    ? (surcharge.type === 'percent' ? (comanda?.serviceFeeBase ?? subtotal) * parseFloat(surcharge.value) / 100 : parseFloat(surcharge.value))
     : 0;
-  const total      = Math.max(0, subtotal - discVal - voucherVal - partnershipVal + surchVal);
+  const loyaltyVal = comanda?.customerId ? (loyaltyPreview?.discount ?? 0) : 0;
+  const total      = Math.max(0, subtotal - discVal - voucherVal - partnershipVal - loyaltyVal + surchVal);
   const paidTotal  = payments.reduce((s,p) => s + (parseFloat(p.amount)||0), 0);
   // Comanda aberta só tem pagamento se o cliente pagou online (cardápio digital): não se cobra de novo
   const paidOnline = comanda?.status === 'CLOSED' ? 0 : (comanda?.payments ?? []).reduce((s:number,p:any) => s + parseFloat(p.amount), 0);
@@ -304,6 +313,36 @@ export default function Caixa() {
   // Só o dinheiro dá troco: passar do valor em cartão/Pix é erro de digitação
   const cashTotal  = payments.reduce((s,p) => s + (p.method === 'CASH' ? parseFloat(p.amount)||0 : 0), 0);
   const changeOk   = due <= 0.009 || change <= 0.009 || cashTotal >= change - 0.009;
+
+  const closingAdjustments = {
+    discountType:   discVal > 0 ? discount.type : undefined,
+    discountValue:  discVal > 0 ? (parseFloat(discount.value) || 0) : undefined,
+    surchargeType:  surcharge.type || undefined,
+    surchargeValue: surcharge.type ? (parseFloat(surcharge.value) || 0) : undefined,
+    voucherId: appliedVoucher?.id || undefined,
+    partnershipId: appliedPartnership?.id || undefined,
+    loyalty: comanda?.customerId ? loyaltyChoices : undefined,
+  };
+  const adjustmentsKey = JSON.stringify(closingAdjustments);
+  const isOpen = comanda?.status === 'OPEN' || comanda?.status === 'PREPARING';
+
+  // Recalcula a fidelidade quando muda qualquer coisa que altere a conta
+  useEffect(() => {
+    if (!comanda?.customerId || !isOpen) { setLoyaltyPreview(null); setLoyaltyBusy(false); setLoyaltyError(''); return; }
+    let stale = false;
+    setLoyaltyBusy(true);
+    const t = window.setTimeout(async () => {
+      try {
+        const r = await comandasApi.previewClose(comanda.id, JSON.parse(adjustmentsKey));
+        if (!stale) { setLoyaltyPreview(r.loyalty); setLoyaltyError(''); }
+      } catch (e:any) {
+        // Mantém os programas na tela (para desfazer a escolha), mas sem desconto
+        if (!stale) { setLoyaltyPreview(p => p && { ...p, discount:0, lines:[], earned:[] }); setLoyaltyError(e.message); }
+      } finally { if (!stale) setLoyaltyBusy(false); }
+    }, 250);
+    return () => { stale = true; window.clearTimeout(t); };
+  }, [comanda, isOpen, adjustmentsKey]);
+  const loyaltyPending = !!comanda?.customerId && isOpen && (loyaltyBusy || !!loyaltyError);
 
   // Pré-preenche com o que falta pagar (atualiza se mudar antes de o operador editar)
   useEffect(() => {
@@ -726,13 +765,8 @@ export default function Caixa() {
     try {
       await comandasApi.pay(id!, {
         payments: due > 0.009 ? sentPays : [],
-        discountType:   discVal > 0 ? discount.type : undefined,
-        discountValue:  discVal > 0 ? (parseFloat(discount.value) || 0) : undefined,
+        ...closingAdjustments,
         discountReasonId: discVal > 0 && discountReasonId ? discountReasonId : undefined,
-        surchargeType:  surcharge.type || undefined,
-        surchargeValue: surcharge.type ? (parseFloat(surcharge.value) || 0) : undefined,
-        voucherId: appliedVoucher?.id || undefined,
-        partnershipId: appliedPartnership?.id || undefined,
         closedByGarcomId: garcomLookup.id,
       });
       await load();
@@ -847,6 +881,10 @@ export default function Caixa() {
 
           {comanda?.status !== 'CLOSED' && (
             <>
+              {isOpen && (
+                <LoyaltyPanel comanda={comanda} preview={loyaltyPreview} busy={loyaltyBusy} error={loyaltyError}
+                  choices={loyaltyChoices} onChoices={setLoyaltyChoices} onCustomerChanged={load} />
+              )}
               {/* Voucher */}
               <div style={{ marginBottom:8 }}>
                 <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
@@ -1070,6 +1108,19 @@ export default function Caixa() {
             </div>
           )}
 
+          {comanda?.status === 'CLOSED' && comanda?.customer && (
+            <div style={{ marginTop:12, fontSize:13, color:'#666' }}>
+              <div>👤 {comanda.customer.name}</div>
+              {(comanda.loyaltyDetails?.lines ?? []).map((l:any,i:number) => (
+                <div key={i} style={{ display:'flex', justifyContent:'space-between' }}>
+                  <span>{l.label}{l.points > 0 ? ` (${l.points} pts)` : ''}</span>
+                  {l.amount > 0 && <span style={{ color:BRAND.green, fontWeight:700 }}>−{fmtBRL(l.amount)}</span>}
+                </div>
+              ))}
+              {(comanda.loyaltyDetails?.earned ?? []).map((e:any) => <div key={e.enrollmentId}>+{e.points} pontos em {e.programName}</div>)}
+            </div>
+          )}
+
           {comanda?.status === 'CLOSED' && (comanda?.payments ?? []).length > 0 && (
             <div style={{ marginTop:14, paddingTop:12, borderTop:`1px solid #e8e2dc` }}>
               <div style={{ fontSize:12, fontWeight:700, color:'#888', marginBottom:8, textTransform:'uppercase', letterSpacing:.5 }}>Pagamentos</div>
@@ -1136,6 +1187,7 @@ export default function Caixa() {
               {discVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Desconto {discount.type==='percent' ? `(${discount.value}%)` : ''}</span><span style={{ color:BRAND.green }}>−{fmtBRL(discVal)}</span></div>}
               {voucherVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Voucher ({appliedVoucher.code})</span><span style={{ color:BRAND.green }}>−{fmtBRL(voucherVal)}</span></div>}
               {partnershipVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Parceria ({appliedPartnership.name})</span><span style={{ color:BRAND.green }}>−{fmtBRL(partnershipVal)}</span></div>}
+              {loyaltyVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Fidelidade ({comanda.customer?.name})</span><span style={{ color:BRAND.green }}>−{fmtBRL(loyaltyVal)}</span></div>}
               {surchVal>0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Gorjeta {surcharge.type==='percent' ? `(${surcharge.value}%)` : ''}</span><span style={{ color:BRAND.orange }}>+{fmtBRL(surchVal)}</span></div>}
               {paidOnline > 0 && <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, color:'#666', marginBottom:4 }}><span>Já pago online (total {fmtBRL(total)})</span><span style={{ color:BRAND.green }}>−{fmtBRL(paidOnline)}</span></div>}
               <div style={{ display:'flex', justifyContent:'space-between' }}>
@@ -1202,9 +1254,10 @@ export default function Caixa() {
               )}
             </>)}
 
+            {loyaltyError && <p style={{ color:BRAND.red, fontWeight:700, fontSize:13, marginBottom:12 }}>Fidelidade: {loyaltyError}</p>}
             {payError && <p style={{ color:BRAND.red, fontWeight:700, fontSize:13, marginBottom:12 }}>{payError}</p>}
 
-            <PillBtn onClick={pay} disabled={paying || remaining > 0.01 || !changeOk}>
+            <PillBtn onClick={pay} disabled={paying || remaining > 0.01 || !changeOk || loyaltyPending}>
               {paying ? 'Fechando…' : '✓ Confirmar Pagamento'}
             </PillBtn>
           </div>

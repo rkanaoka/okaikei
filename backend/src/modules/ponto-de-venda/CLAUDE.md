@@ -83,6 +83,8 @@ cardápio, mesas, comandas, caixa, pagamentos, vouchers, impressão e motivos.
 - **Troco** não vai para o servidor: Caixa e PDV mobile descontam o troco das linhas em dinheiro antes de enviar;
   valor a mais em outra forma é bloqueado na tela.
 - `mergeInto(destino, origens)` junta comandas escolhidas (de qualquer mesa); `mergeTableComandas` junta as da mesa.
+- **Fidelidade** (`modules/relacionamentos`): `PUT /comandas/:id/customer` identifica o cliente; o desconto entra em
+  `computeClosure` e fica em `loyaltyDiscount`/`loyaltyDetails`. O Caixa não calcula: usa `POST /comandas/:id/preview-close`.
 
 ## Frente de caixa
 - Tela inicial (`GET /comandas?caixa=atual`): todas as ativas + fechadas desde a abertura do caixa aberto.

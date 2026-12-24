@@ -139,6 +139,8 @@ model MenuItem {
   comandaItems ComandaItem[]
   optionGroups OptionGroup[]  @relation("MenuItemOptionGroups")
   partnershipCoupons PartnershipCoupon[]
+  loyaltyPrograms    LoyaltyProgram[]
+  loyaltyRewards     LoyaltyReward[]
 
   @@index([category])
   @@index([available])
@@ -231,6 +233,11 @@ model Comanda {
   // Parceria (cupons de empresas parceiras) aplicada no fechamento — snapshot, soma de todos os cupons da parceria
   partnershipCode     String?  @map("partnership_code") @db.VarChar(20)
   partnershipDiscount Decimal  @default(0) @map("partnership_discount") @db.Decimal(10, 2)
+  // Cliente identificado no caixa (programas de fidelidade)
+  customerId      String?  @map("customer_id") @db.Uuid
+  // Fidelidade aplicada no fechamento — snapshot: soma dos descontos + { lines, earned } para recibo/histórico
+  loyaltyDiscount Decimal  @default(0) @map("loyalty_discount") @db.Decimal(10, 2)
+  loyaltyDetails  Json?    @map("loyalty_details")
 
   // Garçom que efetuou o fechamento (informado por ID de 3 dígitos na tela de Caixa)
   closedByGarcomId String? @map("closed_by_garcom_id") @db.Uuid
@@ -247,7 +254,9 @@ model Comanda {
   items          ComandaItem[]
   payments       Payment[]
   voucherUsages  VoucherUsage[]
+  customer       Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
+  @@index([customerId])
   @@index([status])
   @@index([openedAt])
   @@index([closedByGarcomId])
@@ -543,6 +552,140 @@ model PartnershipCoupon {
 
   @@index([partnershipId])
   @@map("partnership_coupons")
+}
+
+// ─── Clientes (cadastro para contato, fidelidade e destinatário de NF-e) ──────
+model Customer {
+  id                String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  personType        String    @default("PF") @map("person_type") @db.VarChar(2) // 'PF' | 'PJ'
+  name              String    @db.VarChar(150) // nome completo ou razão social
+  tradeName         String?   @map("trade_name") @db.VarChar(150)
+  document          String?   @unique @db.VarChar(14) // CPF (11) ou CNPJ (14, pode ter letras), sem máscara
+  // Indicador da IE do destinatário na NF-e: '1' contribuinte, '2' isento, '9' não contribuinte
+  ieIndicator       String    @default("9") @map("ie_indicator") @db.VarChar(1)
+  stateRegistration String?   @map("state_registration") @db.VarChar(20)
+  birthDate         DateTime? @map("birth_date") @db.Date
+  // Contato — telefones só com dígitos (DDD + número, sem o 55)
+  whatsapp          String?   @db.VarChar(11)
+  phone             String?   @db.VarChar(11)
+  email             String?   @db.VarChar(200)
+  // Endereço
+  zipCode           String?   @map("zip_code") @db.VarChar(8)
+  street            String?   @db.VarChar(150)
+  number            String?   @db.VarChar(20)
+  complement        String?   @db.VarChar(100)
+  district          String?   @db.VarChar(100)
+  city              String?   @db.VarChar(100)
+  cityCode          String?   @map("city_code") @db.VarChar(7) // código IBGE do município
+  state             String?   @db.VarChar(2)
+  notes             String?   @db.VarChar(500)
+  active            Boolean   @default(true)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  comandas    Comanda[]
+  enrollments LoyaltyEnrollment[]
+
+  @@index([whatsapp])
+  @@index([name])
+  @@map("customers")
+}
+
+// ─── Programas de Fidelidade ──────────────────────────────────────────────────
+// Um programa combina até dois benefícios: retorno semanal (item convertido em consumação para quem
+// veio na semana anterior) e pontos (consumo → saldo, trocado por cashback ou prêmios).
+model LoyaltyProgram {
+  id          String  @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  name        String  @db.VarChar(100)
+  description String? @db.VarChar(500)
+  active      Boolean @default(true)
+
+  // Retorno semanal
+  returnEnabled    Boolean @default(false) @map("return_enabled")
+  returnDayOfWeek  Int?    @map("return_day_of_week") // 0=domingo..6=sábado
+  returnStartTime  String? @map("return_start_time") @db.VarChar(5) // "HH:mm" (Brasília)
+  returnMenuItemId String? @map("return_menu_item_id") @db.Uuid
+
+  // Pontos
+  pointsEnabled      Boolean  @default(false) @map("points_enabled")
+  pointsPerReal      Decimal  @default(1) @map("points_per_real") @db.Decimal(10, 4)
+  // R$ que vale 1 ponto no cashback; nulo = cashback desligado
+  cashbackPointValue Decimal? @map("cashback_point_value") @db.Decimal(10, 4)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  returnMenuItem MenuItem?           @relation(fields: [returnMenuItemId], references: [id], onDelete: SetNull)
+  rewards        LoyaltyReward[]
+  enrollments    LoyaltyEnrollment[]
+
+  @@map("loyalty_programs")
+}
+
+// Prêmio trocado por pontos: item do cardápio (menuItemId) ou brinde da casa (menuItemId nulo)
+model LoyaltyReward {
+  id         String  @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  programId  String  @map("program_id") @db.Uuid
+  name       String  @db.VarChar(120)
+  menuItemId String? @map("menu_item_id") @db.Uuid
+  pointsCost Int     @map("points_cost")
+  active     Boolean @default(true)
+
+  program  LoyaltyProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  menuItem MenuItem?      @relation(fields: [menuItemId], references: [id])
+
+  @@index([programId])
+  @@map("loyalty_rewards")
+}
+
+// Adesão do cliente a um programa. Sair só desativa: saldo e histórico continuam guardados.
+model LoyaltyEnrollment {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  customerId    String   @map("customer_id") @db.Uuid
+  programId     String   @map("program_id") @db.Uuid
+  active        Boolean  @default(true)
+  pointsBalance Int      @default(0) @map("points_balance")
+  joinedAt      DateTime @default(now()) @map("joined_at")
+
+  customer     Customer             @relation(fields: [customerId], references: [id])
+  program      LoyaltyProgram       @relation(fields: [programId], references: [id])
+  transactions LoyaltyTransaction[]
+  visits       LoyaltyVisit[]
+
+  @@unique([customerId, programId])
+  @@index([programId])
+  @@map("loyalty_enrollments")
+}
+
+// Extrato de pontos (a soma de `points` é o saldo da adesão)
+model LoyaltyTransaction {
+  id           String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  enrollmentId String   @map("enrollment_id") @db.Uuid
+  type         String   @db.VarChar(20) // EARN | CASHBACK | REWARD | ADJUST
+  points       Int      // positivo = crédito, negativo = resgate
+  description  String   @db.VarChar(200)
+  comandaId    String?  @map("comanda_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  enrollment LoyaltyEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@index([enrollmentId, createdAt])
+  @@map("loyalty_transactions")
+}
+
+// Presença no dia do programa (uma por dia). benefitAmount > 0 = benefício já usado nesse dia.
+model LoyaltyVisit {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  enrollmentId  String   @map("enrollment_id") @db.Uuid
+  visitDate     DateTime @map("visit_date") @db.Date
+  comandaId     String?  @map("comanda_id") @db.Uuid // nulo = lançada à mão no Admin
+  benefitAmount Decimal  @default(0) @map("benefit_amount") @db.Decimal(10, 2)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  enrollment LoyaltyEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, visitDate])
+  @@map("loyalty_visits")
 }
 
 // ─── Modelos de Impressão ─────────────────────────────────────────────────────

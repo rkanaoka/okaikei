@@ -7,6 +7,9 @@ import { SyncService }   from '@/modules/sync/application/use-cases/sync.service
 import { PrintingService } from '@/modules/ponto-de-venda/application/use-cases/printing.service';
 import { ComandaStatus } from '@prisma/client';
 import { PaymentMethodsService } from './payment-methods.service';
+import { LoyaltyService } from '@/modules/relacionamentos/application/use-cases/loyalty.service';
+import { CustomersService } from '@/modules/relacionamentos/application/use-cases/customers.service';
+import { LoyaltyChoices } from '@/modules/relacionamentos/domain/value-objects/loyalty-rules';
 import { uuidv7 } from 'uuidv7';
 
 export interface ClosureAdjustments {
@@ -16,6 +19,8 @@ export interface ClosureAdjustments {
   discountValue?:  number;
   voucherId?:      string;
   partnershipId?:  string;
+  /** Resgates de pontos escolhidos no Caixa. O retorno semanal é automático (não precisa pedir). */
+  loyalty?:        LoyaltyChoices;
 }
 
 @Injectable()
@@ -30,6 +35,8 @@ export class OrdersService {
     private readonly sync:     SyncService,
     private readonly printing: PrintingService,
     private readonly paymentMethods: PaymentMethodsService,
+    private readonly loyalty: LoyaltyService,
+    private readonly customers: CustomersService,
   ) {}
 
   // ── Comandas ──────────────────────────────────────────────────────────────
@@ -273,6 +280,30 @@ export class OrdersService {
     return enriched;
   }
 
+  /** Identifica (ou remove, com null) o cliente da comanda. Os benefícios dele entram no fechamento. */
+  async setCustomer(comandaId: string, customerId: string | null) {
+    const comanda = await this.repo.findById(comandaId);
+    if (!comanda) throw new NotFoundException('Comanda não encontrada');
+    if (comanda.status === 'CLOSED' || comanda.status === 'CANCELLED') throw new BadRequestException('Comanda encerrada');
+
+    const customer = customerId ? await this.customers.get(customerId) : null;
+    if (customer && !customer.active) throw new BadRequestException('Cadastro do cliente está inativo');
+    const updated = await this.repo.updateComanda(comandaId, {
+      customerId: customer?.id ?? null,
+      ...(customer && !comanda.customerName ? { customerName: customer.name.slice(0, 100) } : {}),
+    });
+    await this.repo.createEvent({
+      comandaId, type: 'CUSTOMER',
+      description: customer ? `Cliente identificado: ${customer.name}` : 'Identificação do cliente removida',
+    });
+
+    const enriched = this.enrichComanda(updated);
+    this.natsPublisher.publishComandaUpdated(enriched);
+    this.wsPublisher.emitComandaUpdated(enriched);
+    await this.sync.enqueue('comanda.customer_changed', 'Comanda', comandaId, { customerId: customer?.id ?? null });
+    return enriched;
+  }
+
   async printSummary(comandaId: string) {
     const comanda = await this.repo.findById(comandaId);
     if (!comanda) throw new NotFoundException('Comanda não encontrada');
@@ -325,6 +356,8 @@ export class OrdersService {
       subtotal: c.subtotal, serviceFee: c.surchargeAmount, discount: c.discountAmount,
       voucherCode: c.voucher?.code ?? null, voucherDiscount: c.voucherDiscount,
       partnershipCode: c.partnership?.code ?? null, partnershipDiscount: c.partnershipDiscount,
+      loyaltyDiscount: c.loyaltyDiscount,
+      loyalty: comanda.customerId ? this.loyalty.describe(c.loyaltyPlan, c.loyaltyMembers) : null,
       total: c.total, alreadyPaid: c.alreadyPaid, due: c.due, overpaid: c.overpaid,
     };
   }
@@ -381,6 +414,7 @@ export class OrdersService {
     partnershipId?:  string;
     closedByGarcomId?: string;
     discountReasonId?: string;
+    loyalty?: LoyaltyChoices;
     payments: Array<{ method: string; amount: number; notes?: string }>;
     printReceipt?: boolean;
   }) {
@@ -399,7 +433,7 @@ export class OrdersService {
       if (!discountReason) throw new BadRequestException('Motivo de desconto não encontrado');
     }
 
-    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, total, alreadyPaid, due } =
+    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, loyaltyDiscount, loyaltyPlan, total, alreadyPaid, due } =
       await this.computeClosure(comanda, dto);
 
     await this.paymentMethods.assertUsable(dto.payments.map((p) => p.method));
@@ -426,6 +460,8 @@ export class OrdersService {
           voucherDiscount,
           partnershipCode:     partnership?.code ?? null,
           partnershipDiscount,
+          loyaltyDiscount,
+          ...(comanda.customerId ? { loyaltyDetails: { lines: loyaltyPlan.lines, earned: loyaltyPlan.earned } } : {}),
           closedByGarcomId: dto.closedByGarcomId ?? null,
           discountReasonId: dto.discountReasonId ?? null,
         },
@@ -438,6 +474,8 @@ export class OrdersService {
         })),
         voucherId: dto.voucherId,
         voucherDiscount,
+        customerId: comanda.customerId ?? null,
+        settle: (tx) => this.loyalty.settle(tx, { id: comandaId, number: comanda.number }, loyaltyPlan),
       },
     );
 
@@ -465,7 +503,7 @@ export class OrdersService {
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  /** Regras de totalização do fechamento: taxa de serviço, desconto, voucher e parceria. */
+  /** Regras de totalização do fechamento: taxa de serviço, desconto, voucher, parceria e fidelidade. */
   private async computeClosure(comanda: any, dto: ClosureAdjustments) {
     const subtotal       = comanda.items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0);
     const serviceFeeBase = this.serviceFeeBase(comanda.items);
@@ -498,14 +536,24 @@ export class OrdersService {
     const dv = dto.discountValue  ?? 0;
     const surchargeAmount = sv > 0 && dto.surchargeType ? (dto.surchargeType === 'percent' ? serviceFeeBase * sv / 100 : sv) : 0;
     const discountAmount  = dv > 0 && dto.discountType  ? (dto.discountType  === 'percent' ? subtotal * dv / 100 : dv) : 0;
-    const total = Math.max(0, subtotal + surchargeAmount - discountAmount - voucherDiscount - partnershipDiscount);
+    const beforeLoyalty = Math.max(0, subtotal + surchargeAmount - discountAmount - voucherDiscount - partnershipDiscount);
 
     // Comanda aberta só tem pagamento se o cliente pagou online (cardápio digital): não se cobra de novo
     const alreadyPaid = (comanda.payments ?? []).reduce((s: number, p: any) => s + Number(p.amount), 0);
+
+    // Fidelidade por último, sobre o que sobrou: não abate taxa de serviço nem o que já foi pago online
+    const netConsumption = Math.max(0, subtotal - discountAmount - voucherDiscount - partnershipDiscount);
+    const { plan: loyaltyPlan, members: loyaltyMembers } = await this.loyalty.evaluate({
+      customerId: comanda.customerId ?? null, items: comanda.items, openedAt: comanda.openedAt,
+      netConsumption, maxDiscount: Math.min(netConsumption, Math.max(0, beforeLoyalty - alreadyPaid)), choices: dto.loyalty,
+    });
+    const loyaltyDiscount = loyaltyPlan.discount;
+    const total = Math.max(0, beforeLoyalty - loyaltyDiscount);
     const due      = Math.max(0, total - alreadyPaid);
     const overpaid = Math.max(0, alreadyPaid - total); // item cancelado depois de pago → estornar
 
-    return { subtotal, surchargeAmount, discountAmount, voucher, voucherDiscount, partnership, partnershipDiscount, total, alreadyPaid, due, overpaid };
+    return { subtotal, surchargeAmount, discountAmount, voucher, voucherDiscount, partnership, partnershipDiscount,
+      loyaltyDiscount, loyaltyPlan, loyaltyMembers, total, alreadyPaid, due, overpaid };
   }
 
   /** Calcula o desconto de um voucher, aplicando suas condições (dia da semana,
@@ -612,10 +660,12 @@ export class OrdersService {
     const dv = Number(comanda.discountValue  ?? 0);
     const vv = Number(comanda.voucherDiscount ?? 0);
     const pv = Number(comanda.partnershipDiscount ?? 0);
+    const lv = Number(comanda.loyaltyDiscount ?? 0);
     if (sv > 0 && comanda.surchargeType) total += comanda.surchargeType === 'percent' ? serviceFeeBase * sv / 100 : sv;
     if (dv > 0 && comanda.discountType)  total -= comanda.discountType  === 'percent' ? subtotal       * dv / 100 : dv;
     if (vv > 0) total -= vv;
     if (pv > 0) total -= pv;
+    if (lv > 0) total -= lv;
     return { ...comanda, subtotal, total: Math.max(0, total), serviceFeeBase };
   }
 }

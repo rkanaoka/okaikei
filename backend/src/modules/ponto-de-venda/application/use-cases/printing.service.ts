@@ -404,10 +404,14 @@ export class PrintingService {
         : parseFloat(comanda.discountValue);
       parts.push(txt(`${'Desconto'.padEnd(23)}-${fmtBRL(v).trim()}\n`));
     }
+    if (Number(comanda.loyaltyDiscount ?? 0) > 0) {
+      parts.push(txt(`${'Fidelidade'.padEnd(23)}-${fmtBRL(Number(comanda.loyaltyDiscount)).trim()}\n`));
+    }
     parts.push(line('='), CMD.BOLD_ON, txt(`${'TOTAL'.padEnd(23)}${fmtBRL(total)}\n`), CMD.BOLD_OFF, line('-'));
     for (const p of payments) {
       parts.push(txt(`${receiptMethodLabel(p).padEnd(23)}${fmtBRL(Number(p.amount))}\n`));
     }
+    for (const e of comanda.loyaltyDetails?.earned ?? []) parts.push(txt(`Pontos ganhos: +${e.points}\n`));
     if (cfg.showAssinatura) {
       parts.push(line('-'), CMD.LF, txt('_'.repeat(28) + '\n'), CMD.ALIGN_CENTER, txt('Assinatura cliente\n'), CMD.ALIGN_LEFT);
     }
