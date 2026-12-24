@@ -66,6 +66,10 @@ export interface OrdersRepositoryPort {
     payments: Array<{ id: string; method: string; amount: number; notes?: string | null; cashSessionId?: string | null }>;
     voucherId?: string;
     voucherDiscount?: number;
+    /** Cliente usado no cálculo: se mudou em outro terminal, o fechamento é recusado. */
+    customerId: string | null;
+    /** Gravações de outros módulos (fidelidade) na mesma transação; um erro desfaz o fechamento. */
+    settle?: (tx: unknown) => Promise<void>;
   }): Promise<{ comanda: any; payments: any[] }>;
 
   // Vouchers

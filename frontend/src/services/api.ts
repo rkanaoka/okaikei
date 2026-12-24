@@ -156,6 +156,15 @@ export const comandasApi = {
 
   printSummary: (id: string) => http.post(`/comandas/${id}/print-summary`, {}),
 
+  /** Identifica o cliente da comanda (null remove). */
+  setCustomer: (id: string, customerId: string | null) => http.put(`/comandas/${id}/customer`, { customerId }),
+
+  /** Totais do fechamento sem gravar nada; `loyalty` só vem com cliente identificado. */
+  previewClose: (id: string, d: {
+    surchargeType?: string; surchargeValue?: number; discountType?: string; discountValue?: number;
+    voucherId?: string; partnershipId?: string; loyalty?: LoyaltyChoices;
+  }) => http.post(`/comandas/${id}/preview-close`, d) as unknown as Promise<{ total: number; due: number; loyaltyDiscount: number; loyalty: LoyaltyPreview | null }>,
+
   pay: (id: string, d: {
     surchargeType?: string; surchargeValue?: number;
     discountType?:  string; discountValue?:  number;
@@ -163,6 +172,7 @@ export const comandasApi = {
     partnershipId?: string;
     closedByGarcomId?: string;
     discountReasonId?: string;
+    loyalty?: LoyaltyChoices;
     payments: Array<{ method: string; amount: number }>;
     printReceipt?: boolean;
   }) => http.post(`/comandas/${id}/pay`, d),
@@ -257,6 +267,75 @@ export const partnershipsApi = {
   remove: (id: string) => http.delete(`/partnerships/${id}`),
 
   getByCode: (code: string) => http.get(`/partnerships/by-code/${encodeURIComponent(code)}`),
+};
+
+// ── Clientes ────────────────────────────────────────────────────────────────────
+export type CustomerInput = {
+  personType: 'PF' | 'PJ'; name: string; tradeName?: string | null; document?: string | null;
+  /** NF-e: '1' contribuinte, '2' isento, '9' não contribuinte */
+  ieIndicator: string; stateRegistration?: string | null; birthDate?: string | null;
+  whatsapp?: string | null; phone?: string | null; email?: string | null;
+  zipCode?: string | null; street?: string | null; number?: string | null; complement?: string | null;
+  district?: string | null; city?: string | null; cityCode?: string | null; state?: string | null;
+  notes?: string | null; active?: boolean;
+};
+export type CustomerRow = CustomerInput & {
+  id: string; active: boolean; createdAt: string;
+  /** O que falta para emitir NF-e para este cliente. */
+  nfeMissing: string[];
+  enrollments: Array<{ id: string; active: boolean; pointsBalance: number; program: { id: string; name: string; active: boolean; returnEnabled: boolean; pointsEnabled: boolean } }>;
+};
+/** Resultado da busca do Caixa: contato e documento mascarados. */
+export type IdentifiedCustomer = { id: string; name: string; whatsapp: string | null; document: string | null; programs: string[] };
+
+export const customersApi = {
+  list:   () => http.get('/customers') as unknown as Promise<CustomerRow[]>,
+  create: (d: CustomerInput) => http.post('/customers', d) as unknown as Promise<CustomerRow>,
+  update: (id: string, d: Partial<CustomerInput>) => http.put(`/customers/${id}`, d) as unknown as Promise<CustomerRow>,
+  setPrograms: (id: string, programIds: string[]) => http.put(`/customers/${id}/programs`, { programIds }) as unknown as Promise<CustomerRow>,
+  identify: (query: string) => http.post('/customers/identify', { query }) as unknown as Promise<IdentifiedCustomer[]>,
+};
+
+// ── Fidelidade ──────────────────────────────────────────────────────────────────
+export type LoyaltyRewardInput = { id?: string; name: string; menuItemId: string | null; pointsCost: number; active: boolean };
+export type LoyaltyProgramInput = {
+  name: string; description?: string | null; active: boolean;
+  returnEnabled: boolean; returnDayOfWeek: number | null; returnStartTime: string | null; returnMenuItemId: string | null;
+  pointsEnabled: boolean; pointsPerReal: number | string; cashbackPointValue: number | string | null;
+  rewards: LoyaltyRewardInput[];
+};
+export type LoyaltyProgramRow = LoyaltyProgramInput & {
+  id: string; returnMenuItem: { id: string; name: string; price: string } | null; _count: { enrollments: number };
+};
+export type EnrollmentDetail = {
+  id: string; active: boolean; pointsBalance: number;
+  program: { id: string; name: string; returnEnabled: boolean; pointsEnabled: boolean };
+  transactions: Array<{ id: string; type: 'EARN' | 'CASHBACK' | 'REWARD' | 'ADJUST'; points: number; description: string; createdAt: string }>;
+  visits: Array<{ id: string; visitDate: string; comandaId: string | null; benefitAmount: string }>;
+};
+export type LoyaltyChoices = { cashback: Array<{ enrollmentId: string; points: number }>; rewardIds: string[] };
+export type LoyaltyPreview = {
+  discount: number;
+  lines:  Array<{ kind: 'RETURN' | 'REWARD' | 'CASHBACK'; label: string; amount: number; points: number }>;
+  earned: Array<{ enrollmentId: string; programName: string; points: number }>;
+  programs: Array<{
+    enrollmentId: string; name: string;
+    points: { balance: number; cashbackPointValue: number | null; rewards: Array<{ id: string; name: string; pointsCost: number; menuItemId: string | null }> } | null;
+    weekly: {
+      status: 'APPLIED' | 'OUT_OF_WINDOW' | 'NO_PREVIOUS_VISIT' | 'ALREADY_USED' | 'NO_ITEM' | 'NO_CONSUMPTION';
+      weeks: number; amount: number; startTime: string | null; next: { date: string; eligible: boolean } | null;
+    } | null;
+  }>;
+};
+
+export const loyaltyApi = {
+  programs:      () => http.get('/loyalty/programs') as unknown as Promise<LoyaltyProgramRow[]>,
+  createProgram: (d: LoyaltyProgramInput) => http.post('/loyalty/programs', d),
+  updateProgram: (id: string, d: LoyaltyProgramInput) => http.put(`/loyalty/programs/${id}`, d),
+  enrollment:    (id: string) => http.get(`/loyalty/enrollments/${id}`) as unknown as Promise<EnrollmentDetail>,
+  adjust:        (id: string, d: { points: number; description: string }) => http.post(`/loyalty/enrollments/${id}/adjust`, d) as unknown as Promise<EnrollmentDetail>,
+  addVisit:      (id: string, date: string) => http.post(`/loyalty/enrollments/${id}/visits`, { date }) as unknown as Promise<EnrollmentDetail>,
+  removeVisit:   (id: string, visitId: string) => http.delete(`/loyalty/enrollments/${id}/visits/${visitId}`) as unknown as Promise<EnrollmentDetail>,
 };
 
 // ── Garçons ──────────────────────────────────────────────────────────────────

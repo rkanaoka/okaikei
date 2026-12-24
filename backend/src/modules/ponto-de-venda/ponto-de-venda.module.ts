@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SyncModule } from '@/modules/sync/sync.module';
 import { AuthModule } from '@/modules/auth/auth.module';
+import { RelacionamentosModule } from '@/modules/relacionamentos/relacionamentos.module';
 
 // Domain — Repository Ports (tokens)
 import { MENU_REPOSITORY_PORT }           from './domain/repositories/menu-repository.port';
@@ -76,7 +77,7 @@ import { GarconsController }       from '@/runtimes/api/controllers/garcons.cont
 import { PaymentMethodsController } from '@/runtimes/api/controllers/payment-methods.controller';
 
 @Module({
-  imports: [SyncModule, AuthModule],
+  imports: [SyncModule, AuthModule, RelacionamentosModule],
   controllers: [
     MenuController,
     OptionGroupsController,

@@ -8,6 +8,7 @@ import { NatsModule }     from '@/shared/infrastructure/messaging/nats.module';
 import { GatewayModule }  from '@/runtimes/api/websocket/gateway.module';
 
 import { PontoDeVendaModule }    from '@/modules/ponto-de-venda/ponto-de-venda.module';
+import { RelacionamentosModule } from '@/modules/relacionamentos/relacionamentos.module';
 import { SyncModule }            from '@/modules/sync/sync.module';
 import { ConfigsModule }         from '@/modules/config/config.module';
 import { ControleEstoqueModule } from '@/modules/controle-estoque/controle-estoque.module';
@@ -29,6 +30,7 @@ import { PdvMobileModule }       from '@/modules/pdv-mobile/pdv-mobile.module';
 
     // Features
     AuthModule,
+    RelacionamentosModule, // clientes e programas de fidelidade
     PontoDeVendaModule,
     SyncModule,
     ConfigsModule,
