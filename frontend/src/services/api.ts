@@ -50,6 +50,19 @@ export const usersApi = {
   update: (id: string, d: { name?: string; active?: boolean; adminPermissions?: string[] }) => http.patch(`/users/${id}`, d),
 };
 
+// ── CEP (ViaCEP) ──────────────────────────────────────────────────────────────
+export type CepAddress = { street: string; district: string; city: string; state: string; cityCode: string };
+
+/**
+ * Endereço pelo CEP; null = CEP não existe. Única chamada direta à internet: é só uma ajuda de preenchimento,
+ * sem ela o endereço é digitado. Não usa `http` para o token do admin não sair da rede local.
+ */
+export async function lookupCep(cep: string): Promise<CepAddress | null> {
+  const { data } = await axios.get(`https://viacep.com.br/ws/${cep}/json/`, { timeout: 6_000 });
+  if (data.erro) return null;
+  return { street: data.logradouro ?? '', district: data.bairro ?? '', city: data.localidade ?? '', state: data.uf ?? '', cityCode: data.ibge ?? '' };
+}
+
 // ── Menu ─────────────────────────────────────────────────────────────────────
 export const menuApi = {
   list:    ()       => http.get('/menu'),

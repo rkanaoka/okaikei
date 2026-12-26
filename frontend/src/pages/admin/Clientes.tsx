@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { customersApi, loyaltyApi, CustomerRow, CustomerInput, LoyaltyProgramRow, EnrollmentDetail } from '@/services/api';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import DateInput, { isIsoDate } from '@/components/DateInput';
+import { customersApi, loyaltyApi, lookupCep, CepAddress, CustomerRow, CustomerInput, LoyaltyProgramRow, EnrollmentDetail } from '@/services/api';
 import { BRAND, Card, PageHeader, Btn, TableHead, ModalShell, Field, inputStyle, fmtBRL, fmtDate } from './shared';
 
 const FORM_VAZIO: CustomerInput = {
@@ -22,6 +23,7 @@ const fmtDoc = (v?: string | null) => {
   if (d.length === 14) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
   return d;
 };
+const fmtCep = (v?: string | null) => (v ?? '').replace(/\D/g, '').slice(0, 8).replace(/^(\d{5})(\d)/, '$1-$2');
 const fmtDay = (iso: string) => iso.split('-').reverse().join('/');
 const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -133,7 +135,7 @@ function CustomerModal({ customer, programs, onClose, onSaved }: {
     if (!customer) return { ...FORM_VAZIO };
     const f: any = { ...FORM_VAZIO };
     for (const k of Object.keys(FORM_VAZIO)) f[k] = (customer as any)[k] ?? '';
-    return { ...f, document: fmtDoc(customer.document), whatsapp: fmtPhone(customer.whatsapp), phone: fmtPhone(customer.phone) };
+    return { ...f, document: fmtDoc(customer.document), whatsapp: fmtPhone(customer.whatsapp), phone: fmtPhone(customer.phone), zipCode: fmtCep(customer.zipCode) };
   });
   // Só no cadastro novo; depois a adesão é gerida em "Fidelidade"
   const [programIds, setProgramIds] = useState<string[]>([]);
@@ -144,14 +146,53 @@ function CustomerModal({ customer, programs, onClose, onSaved }: {
   const text = (key: keyof CustomerInput, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <input aria-label={String(key)} style={inputStyle} value={String(form[key] ?? '')} onChange={e => set({ [key]: e.target.value } as any)} {...props} />
   );
+  const [cepMsg, setCepMsg] = useState('');
+  const lastCep = useRef((customer?.zipCode ?? '').replace(/\D/g, ''));
+
+  const autoFilled = useRef<Partial<CepAddress>>({});
+
+  async function changeCep(value: string) {
+    const cep = value.replace(/\D/g, '').slice(0, 8);
+    set({ zipCode: fmtCep(cep) });
+    if (cep === lastCep.current) return;
+    lastCep.current = cep;
+    setCepMsg('');
+    if (cep.length !== 8) return;
+    setCepMsg('Buscando endereço...');
+    // Tira o que veio do CEP anterior, para não misturar endereços; o que foi digitado à mão fica
+    const old = autoFilled.current;
+    autoFilled.current = {};
+    setForm(f => {
+      const next: any = { ...f };
+      for (const [k, v] of Object.entries(old)) if (next[k] === v) next[k] = '';
+      return next;
+    });
+    let msg = '';
+    try {
+      const a = await lookupCep(cep);
+      if (lastCep.current !== cep) return; // o CEP mudou enquanto buscava
+      if (!a) msg = 'CEP não encontrado. Confira ou preencha o endereço.';
+      else {
+        // CEP único da cidade vem sem rua/bairro: mantém o que foi digitado
+        const found = Object.fromEntries(Object.entries(a).filter(([, v]) => v)) as Partial<CepAddress>;
+        set(found);
+        autoFilled.current = found;
+        if (!a.street) msg = 'CEP sem rua definida. Confira logradouro e bairro.';
+      }
+    } catch { msg = 'Não foi possível buscar o CEP. Preencha o endereço.'; }
+    if (lastCep.current === cep) setCepMsg(msg);
+  }
+
   const pj = form.personType === 'PJ';
   const open = programs.filter(p => p.active);
 
   async function save() {
+    if (!pj && form.birthDate && !isIsoDate(form.birthDate)) return setErr('Data de nascimento inválida. Use dd/mm/aaaa.');
     setSaving(true); setErr('');
     try {
       const id = customer?.id ?? createdId;
-      const saved = id ? await customersApi.update(id, form) : await customersApi.create(form);
+      const dto = pj ? { ...form, birthDate: '' } : form; // empresa não tem o campo na tela
+      const saved = id ? await customersApi.update(id, dto) : await customersApi.create(dto);
       if (!customer) {
         setCreatedId(saved.id); // se a adesão falhar, tentar de novo não duplica o cadastro
         if (programIds.length) await customersApi.setPrograms(saved.id, programIds);
@@ -178,7 +219,9 @@ function CustomerModal({ customer, programs, onClose, onSaved }: {
       </div>
       {pj
         ? <Field label="Nome fantasia">{text('tradeName', { maxLength: 150 })}</Field>
-        : <div style={grid('1fr 2fr')}><Field label="Data de nascimento">{text('birthDate', { type: 'date' })}</Field></div>}
+        : <div style={grid('1fr 2fr')}><Field label="Data de nascimento">
+            <DateInput aria-label="Data de nascimento" style={inputStyle} value={form.birthDate ?? ''} onChange={v => set({ birthDate: v })} />
+          </Field></div>}
 
       <h3 style={section}>Contato</h3>
       <div style={grid('1fr 1fr 1.4fr')}>
@@ -189,10 +232,11 @@ function CustomerModal({ customer, programs, onClose, onSaved }: {
 
       <h3 style={section}>Endereço e dados para NF-e</h3>
       <div style={grid('1fr 2.4fr .8fr')}>
-        <Field label="CEP">{text('zipCode', { inputMode: 'numeric', placeholder: '00000-000' })}</Field>
+        <Field label="CEP">{text('zipCode', { inputMode: 'numeric', placeholder: '00000-000', onChange: e => changeCep(e.target.value) })}</Field>
         <Field label="Logradouro">{text('street')}</Field>
         <Field label="Número">{text('number')}</Field>
       </div>
+      {cepMsg && <p role="status" style={{ fontSize: 12, color: '#a15c00', margin: '-6px 0 12px' }}>{cepMsg}</p>}
       <div style={grid('1fr 1fr')}>
         <Field label="Complemento">{text('complement')}</Field>
         <Field label="Bairro">{text('district')}</Field>
@@ -330,8 +374,8 @@ function Statement({ enrollmentId, onChanged }: { enrollmentId: string; onChange
             ))}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <input type="date" aria-label="Data da presença" value={date} onChange={e => setDate(e.target.value)} style={{ ...inputStyle, width: 160 }} />
-            <Btn small variant="ghost" disabled={busy || !date} onClick={() => run(() => loyaltyApi.addVisit(data.id, date), () => setDate(''))}>Lançar presença</Btn>
+            <DateInput aria-label="Data da presença" value={date} onChange={setDate} style={{ ...inputStyle, width: 160 }} />
+            <Btn small variant="ghost" disabled={busy || !isIsoDate(date)} onClick={() => run(() => loyaltyApi.addVisit(data.id, date), () => setDate(''))}>Lançar presença</Btn>
           </div>
         </div>
       )}
