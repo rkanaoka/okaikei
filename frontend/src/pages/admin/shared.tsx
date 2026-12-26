@@ -38,7 +38,8 @@ export function getDiscount(c: any) {
   const raw = c.discountType === 'percent' ? sub * (parseFloat(c.discountValue) || 0) / 100 : (parseFloat(c.discountValue) || 0);
   const discVal = Math.min(sub, Math.max(0, raw));
   const voucherVal = parseFloat(c.voucherDiscount) || 0;
-  return discVal + voucherVal;
+  const loyaltyVal = parseFloat(c.loyaltyDiscount) || 0;
+  return discVal + voucherVal + loyaltyVal;
 }
 
 // ── Turnos ──────────────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '@/modules/auth/infrastructure/guards/jwt-auth.guar
 import { PermissionsGuard, RequirePermission } from '@/modules/auth/infrastructure/guards/permissions.guard';
 import { ComandaHistoryService } from '@/modules/ponto-de-venda/application/use-cases/comanda-history.service';
 import { OrdersService } from '@/modules/ponto-de-venda/application/use-cases/orders.service';
+import { LoyaltyChoices } from '@/modules/relacionamentos/domain/value-objects/loyalty-rules';
 import { ComandaStatus } from '@prisma/client';
 
 @Controller('comandas')
@@ -76,6 +77,25 @@ export class OrdersController {
     return this.orders.changeTable(id, body);
   }
 
+  /** Cliente identificado no Caixa; customerId null remove. */
+  @Put(':id/customer')
+  setCustomer(@Param('id') id: string, @Body() body: { customerId: string | null }) {
+    return this.orders.setCustomer(id, body?.customerId ?? null);
+  }
+
+  /** Totais do fechamento sem gravar nada (inclui os benefícios de fidelidade do cliente). */
+  @Post(':id/preview-close')
+  @HttpCode(200)
+  previewClose(
+    @Param('id') id: string,
+    @Body() body: {
+      surchargeType?: string; surchargeValue?: number; discountType?: string; discountValue?: number;
+      voucherId?: string; partnershipId?: string; loyalty?: LoyaltyChoices;
+    },
+  ) {
+    return this.orders.previewClose(id, body ?? {});
+  }
+
   @Post(':id/print-summary')
   @HttpCode(200)
   printSummary(@Param('id') id: string) {
@@ -101,6 +121,7 @@ export class OrdersController {
       partnershipId?:  string;
       closedByGarcomId?: string;
       discountReasonId?: string;
+      loyalty?: LoyaltyChoices;
       payments: Array<{ method: string; amount: number; notes?: string }>;
       printReceipt?: boolean;
     },

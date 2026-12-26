@@ -42,7 +42,7 @@ export class ComandaHistoryService {
       ? round(c.surchargeType === 'percent' ? feeBase * num(c.surchargeValue) / 100 : num(c.surchargeValue)) : 0;
     const manualDiscount = num(c.discountValue) > 0 && c.discountType
       ? (c.discountType === 'percent' ? itemsTotal * num(c.discountValue) / 100 : num(c.discountValue)) : 0;
-    const discount = round(manualDiscount + num(c.voucherDiscount) + num(c.partnershipDiscount));
+    const discount = round(manualDiscount + num(c.voucherDiscount) + num(c.partnershipDiscount) + num(c.loyaltyDiscount));
     const total = c.status === 'CANCELLED' ? 0 : Math.max(0, round(itemsTotal + surcharge - discount));
 
     // Pagamentos: o online entra pelo valor cobrado; cada estorno é uma linha negativa
@@ -88,6 +88,7 @@ export class ComandaHistoryService {
         manualDiscount > 0 ? `desconto ${money(manualDiscount)}${c.discountReason ? ` (${c.discountReason.label})` : ''}` : '',
         num(c.voucherDiscount) > 0 ? `voucher ${c.voucherCode} ${money(c.voucherDiscount)}` : '',
         num(c.partnershipDiscount) > 0 ? `parceria ${c.partnershipCode} ${money(c.partnershipDiscount)}` : '',
+        ...(c.loyaltyDetails?.lines ?? []).map((l: any) => `${l.label}${l.amount > 0 ? ` ${money(l.amount)}` : ''}${l.points > 0 ? ` (${l.points} pontos)` : ''}`),
       ].filter(Boolean).join(', ');
       timeline.push({
         at: c.closedAt, type: 'CLOSE', actor: c.closedByGarcom?.name,

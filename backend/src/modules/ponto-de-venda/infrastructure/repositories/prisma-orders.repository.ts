@@ -11,6 +11,8 @@ const COMANDA_INCLUDE = {
   discountReason: { select: { id: true, label: true } },
   items:          { include: { menuItem: true } },
   payments:       true,
+  // Só o nome: estas respostas saem em rotas abertas (documento e contato ficam no cadastro)
+  customer:       { select: { id: true, name: true } },
 };
 
 @Injectable()
@@ -228,6 +230,8 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
     payments: Array<{ id: string; method: string; amount: number; notes?: string | null; cashSessionId?: string | null }>;
     voucherId?: string;
     voucherDiscount?: number;
+    customerId: string | null;
+    settle?: (tx: unknown) => Promise<void>;
   }) {
     return this.prisma.$transaction(async (tx) => {
       const txAny = tx as any;
@@ -238,6 +242,10 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
         data:  { status: 'CLOSED' as ComandaStatus },
       });
       if (claimed.count === 0) throw new ConflictException('Esta comanda já foi fechada ou cancelada em outro terminal');
+      const current = await tx.comanda.findUnique({ where: { id: comandaId }, select: { customerId: true } });
+      if (current.customerId !== data.customerId) {
+        throw new ConflictException('O cliente desta comanda mudou em outro terminal. Atualize e confira o total');
+      }
 
       if (data.voucherId) {
         const voucher = await txAny.voucher.findUnique({ where: { id: data.voucherId } });
@@ -274,6 +282,7 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
       const payments = await Promise.all(
         data.payments.map((p) => tx.payment.create({ data: { ...p, comandaId } as any })),
       );
+      await data.settle?.(tx);
 
       return { comanda: closed, payments };
     });
@@ -306,9 +315,11 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
     return this.prisma.$transaction(async (tx) => {
       // Numa comanda aberta, gorjeta fixa = taxa paga online. Se os dois lados têm, as duas se somam.
       // (Sem gorjeta no destino, o fechamento sugere o percentual sobre tudo e o já pago é descontado.)
-      const surcharge = { surchargeType: true, surchargeValue: true } as const;
+      const surcharge = { surchargeType: true, surchargeValue: true, customerId: true } as const;
       const target = await tx.comanda.findUnique({ where: { id: targetId }, select: surcharge });
       let paidFee = target?.surchargeType === 'fixed' ? Number(target.surchargeValue ?? 0) : null;
+
+      let customerId = target?.customerId ?? null;
 
       const numbers = await tx.comanda.findMany({
         where: { id: { in: [targetId, ...sourceIds] } }, select: { id: true, number: true },
@@ -334,8 +345,9 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
         });
         // O que foi pago online acompanha os itens: senão o destino cobraria de novo
         await tx.payment.updateMany({ where: { comandaId: sourceId }, data: { comandaId: targetId } });
+        const source = await tx.comanda.findUnique({ where: { id: sourceId }, select: surcharge });
+        customerId ??= source?.customerId ?? null;
         if (paidFee !== null) {
-          const source = await tx.comanda.findUnique({ where: { id: sourceId }, select: surcharge });
           if (source?.surchargeType === 'fixed') paidFee += Number(source.surchargeValue ?? 0);
         }
         await tx.comanda.update({
@@ -343,6 +355,8 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
           data:  { status: 'CANCELLED' as ComandaStatus, notes },
         });
       }
+      // Destino sem cliente identificado herda o da origem (a comanda tem um cliente só)
+      if (customerId && !target?.customerId) await tx.comanda.update({ where: { id: targetId }, data: { customerId } });
       if (paidFee !== null) {
         await tx.comanda.update({ where: { id: targetId }, data: { surchargeValue: Math.round(paidFee * 100) / 100 } });
       }

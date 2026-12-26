@@ -20,6 +20,8 @@ valida entrada (DTOs), delega para use-cases e retorna resposta.
 | `sync.controller.ts`          | sync                 | `/api/sync`          |
 | `fiscal.controller.ts`        | fiscal               | `/api/fiscal`        |
 | `pdv-mobile.controller.ts`    | pdv-mobile           | `/pdv-mobile` (VPS)  |
+| `customers.controller.ts`     | relacionamentos      | `/api/customers`     |
+| `loyalty.controller.ts`       | relacionamentos      | `/api/loyalty`       |
 
 ## Regras obrigatórias
 1. Importar service do módulo via `@/modules/*/application/use-cases/`

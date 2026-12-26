@@ -204,6 +204,7 @@ export default function CheckoutPage() {
                 {preview.discount > 0 && line(`Desconto${discount?.reasonLabel ? ` (${discount.reasonLabel})` : ''}`, `− ${money(preview.discount)}`, C.success)}
                 {preview.voucherDiscount > 0 && line(`Voucher ${preview.voucherCode}`, `− ${money(preview.voucherDiscount)}`, C.success)}
                 {preview.partnershipDiscount > 0 && line(`Cupom ${preview.partnershipCode}`, `− ${money(preview.partnershipDiscount)}`, C.success)}
+                {(preview.loyaltyDiscount ?? 0) > 0 && line('Fidelidade', `− ${money(preview.loyaltyDiscount ?? 0)}`, C.success)}
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 24, fontWeight: 700, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
                   <span>Total</span><span style={{ color: C.primaryDark }}>{money(preview.total)}</span>
                 </div>

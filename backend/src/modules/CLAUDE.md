@@ -20,6 +20,7 @@ Módulos de negócio do sistema. Cada pasta representa um domínio ou capacidade
 | `config/`        | Configurações do sistema               |
 | `fiscal/`        | NFC-e via Focus NFe (opcional, ver `fiscal/CLAUDE.md`) |
 | `pdv-mobile/`    | API do pdvmobile-app (ver `pdv-mobile/CLAUDE.md`) |
+| `relacionamentos/` | Clientes e programas de fidelidade (ver `relacionamentos/CLAUDE.md`) |
 | `auth/`          | Autenticação                           |
 | `health/`        | Health check                           |
 

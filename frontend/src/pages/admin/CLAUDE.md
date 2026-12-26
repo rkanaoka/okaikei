@@ -22,6 +22,8 @@ montado pelo shell `Admin.tsx` via roteamento interno (sidebar).
 | `Faturamento.tsx`        | Faturamento agrupado por dia                      |
 | `TempoStatus.tsx`        | Tempo médio de atendimento                        |
 | `Vouchers.tsx`           | Cupons e vouchers                                 |
+| `Clientes.tsx`           | Relacionamentos: cadastro de clientes (contato, NF-e), inscrição em programas, presenças e pontos |
+| `Fidelidade.tsx`         | Relacionamentos: programas de fidelidade (retorno semanal, pontos, cashback, prêmios) |
 | `MotivosCancelamento.tsx`| Motivos de cancelamento                           |
 | `MotivosDesconto.tsx`    | Motivos de desconto                               |
 | `ModelosImpressao.tsx`   | Modelos de impressão de comandas                  |
