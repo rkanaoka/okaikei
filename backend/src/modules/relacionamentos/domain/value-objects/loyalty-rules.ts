@@ -1,10 +1,14 @@
 // Regras dos programas de fidelidade: funções puras (sem banco, sem NestJS), usadas pela prévia e pelo fechamento.
 
-export interface LoyaltyItem { menuItemId: string; name: string; quantity: number; unitPrice: number }
+export interface LoyaltyItem { menuItemId: string; name: string; quantity: number; unitPrice: number; categoryId?: string | null }
 
 export interface LoyaltyProgramRules {
   id: string; name: string;
   returnEnabled: boolean; returnDayOfWeek: number | null; returnStartTime: string | null; returnMenuItemId: string | null;
+  /** Consumo mínimo que isenta o item; null = sem mínimo (o item é convertido em consumação). */
+  returnMinConsumption: number | null;
+  /** Categorias que contam para o mínimo; vazio = todas. */
+  returnMinCategoryIds: string[];
   pointsEnabled: boolean; pointsPerReal: number; cashbackPointValue: number | null;
   rewards: Array<{ id: string; name: string; menuItemId: string | null; pointsCost: number; active: boolean }>;
 }
@@ -23,11 +27,11 @@ export interface LoyaltyChoices {
   rewardIds?: string[];
 }
 
-export type ReturnStatus = 'APPLIED' | 'OUT_OF_WINDOW' | 'NO_PREVIOUS_VISIT' | 'ALREADY_USED' | 'NO_ITEM' | 'NO_CONSUMPTION';
+export type ReturnStatus = 'APPLIED' | 'OUT_OF_WINDOW' | 'NO_PREVIOUS_VISIT' | 'ALREADY_USED' | 'NO_ITEM' | 'NO_CONSUMPTION' | 'BELOW_MINIMUM';
 
 export interface LoyaltyLine {
   programId: string; enrollmentId: string; kind: 'RETURN' | 'REWARD' | 'CASHBACK';
-  label: string; amount: number; points: number; rewardId?: string;
+  label: string; amount: number; points: number; rewardId?: string; menuItemId?: string;
 }
 
 export interface LoyaltyPlan {
@@ -37,7 +41,7 @@ export interface LoyaltyPlan {
   earned: Array<{ programId: string; enrollmentId: string; programName: string; points: number }>;
   /** Presença a registrar; benefitAmount > 0 consome o benefício do dia. */
   visits: Array<{ enrollmentId: string; date: string; benefitAmount: number }>;
-  returns: Array<{ enrollmentId: string; status: ReturnStatus; amount: number; weeks: number }>;
+  returns: Array<{ enrollmentId: string; status: ReturnStatus; amount: number; weeks: number; missing: number }>;
 }
 
 export class LoyaltyRuleError extends Error {}
@@ -84,6 +88,37 @@ export function weeksInARow(visits: Array<{ date: string }>, date: string): numb
   return weeks;
 }
 
+/** Quanto falta (centavos) para o consumo mínimo. O próprio item do benefício nunca conta. */
+function missingCents(p: LoyaltyProgramRules, items: LoyaltyItem[]): number {
+  if (p.returnMinConsumption == null) return 0;
+  const counted = items
+    .filter((i) => i.menuItemId !== p.returnMenuItemId)
+    .filter((i) => !p.returnMinCategoryIds.length || p.returnMinCategoryIds.includes(i.categoryId ?? ''))
+    .reduce((s, i) => s + toCents(i.unitPrice) * i.quantity, 0);
+  return Math.max(0, toCents(p.returnMinConsumption) - counted);
+}
+
+const usedOn = (m: LoyaltyMember, date: string) => m.visits.some((v) => v.date === date && v.benefitAmount > 0);
+
+/**
+ * Itens isentos por consumo mínimo que ainda não estão na comanda (um id por unidade que falta).
+ * Entram na conta para que o valor deles conte na taxa de serviço.
+ */
+export function missingBenefitItems(input: { members: LoyaltyMember[]; items: LoyaltyItem[]; openedAt: Date; now: Date }): string[] {
+  const needed = new Map<string, number>();
+  for (const m of input.members) {
+    const p = m.program;
+    if (!p.returnMenuItemId || p.returnMinConsumption == null) continue;
+    const date = visitDateOf(p, input.openedAt, input.now);
+    if (!date || weeksInARow(m.visits, date) === 0 || usedOn(m, date) || missingCents(p, input.items) > 0) continue;
+    needed.set(p.returnMenuItemId, (needed.get(p.returnMenuItemId) ?? 0) + 1);
+  }
+  return [...needed].flatMap(([id, units]) => {
+    const present = input.items.filter((i) => i.menuItemId === id).reduce((s, i) => s + i.quantity, 0);
+    return Array<string>(Math.max(0, units - present)).fill(id);
+  });
+}
+
 /**
  * Calcula tudo que a fidelidade faz numa comanda.
  * @param netConsumption itens menos os outros descontos (desconto, voucher, parceria), sem taxa de serviço
@@ -113,21 +148,24 @@ export function planLoyalty(input: {
     if (!p.returnEnabled) continue;
     const date = visitDateOf(p, openedAt, now);
     if (!date) {
-      returns.push({ enrollmentId: m.enrollmentId, status: 'OUT_OF_WINDOW', amount: 0, weeks: 0 });
+      returns.push({ enrollmentId: m.enrollmentId, status: 'OUT_OF_WINDOW', amount: 0, weeks: 0, missing: 0 });
       continue;
     }
     const weeks = weeksInARow(m.visits, date);
+    const hasMinimum = p.returnMinConsumption != null;
+    const missing = missingCents(p, items);
     let status: ReturnStatus;
     let cents = 0;
     if (weeks === 0) status = 'NO_PREVIOUS_VISIT';
-    else if (m.visits.some((v) => v.date === date && v.benefitAmount > 0)) status = 'ALREADY_USED';
+    else if (usedOn(m, date)) status = 'ALREADY_USED';
+    else if (missing > 0) status = 'BELOW_MINIMUM';
     else if (!p.returnMenuItemId || unitsLeft(p.returnMenuItemId) < 1) status = 'NO_ITEM';
     else {
-      // "Convertido em consumação": o valor do item vira crédito para o resto do consumo
+      // Com consumo mínimo o item é isento; sem mínimo, "convertido em consumação": vira crédito para o resto
       const otherConsumption = items
         .filter((i) => i.menuItemId !== p.returnMenuItemId)
         .reduce((s, i) => s + toCents(i.unitPrice) * i.quantity, 0);
-      cents = Math.min(unitCents(p.returnMenuItemId), otherConsumption, room);
+      cents = Math.min(unitCents(p.returnMenuItemId), hasMinimum ? Infinity : otherConsumption, room);
       status = cents > 0 ? 'APPLIED' : 'NO_CONSUMPTION';
     }
     if (cents > 0) {
@@ -135,11 +173,11 @@ export function planLoyalty(input: {
       giveUnit(p.returnMenuItemId);
       const name = items.find((i) => i.menuItemId === p.returnMenuItemId).name;
       lines.push({
-        programId: p.id, enrollmentId: m.enrollmentId, kind: 'RETURN',
-        label: `${p.name}: ${name} em consumação`, amount: toReais(cents), points: 0,
+        programId: p.id, enrollmentId: m.enrollmentId, kind: 'RETURN', menuItemId: p.returnMenuItemId,
+        label: `${p.name}: ${name} ${hasMinimum ? 'isento' : 'em consumação'}`, amount: toReais(cents), points: 0,
       });
     }
-    returns.push({ enrollmentId: m.enrollmentId, status, amount: toReais(cents), weeks });
+    returns.push({ enrollmentId: m.enrollmentId, status, amount: toReais(cents), weeks, missing: toReais(missing) });
     visits.push({ enrollmentId: m.enrollmentId, date, benefitAmount: toReais(cents) });
   }
 

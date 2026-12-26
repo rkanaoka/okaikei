@@ -228,6 +228,7 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
   async closeComandaWithPayments(comandaId: string, data: {
     closureData: Record<string, any>;
     payments: Array<{ id: string; method: string; amount: number; notes?: string | null; cashSessionId?: string | null }>;
+    addedItems?: Array<{ id: string; menuItemId: string; quantity: number; unitPrice: number; origin: string }>;
     voucherId?: string;
     voucherDiscount?: number;
     customerId: string | null;
@@ -271,6 +272,10 @@ export class PrismaOrdersRepository implements OrdersRepositoryPort {
             amount:    data.voucherDiscount ?? 0,
           },
         });
+      }
+
+      if (data.addedItems?.length) {
+        await tx.comandaItem.createMany({ data: data.addedItems.map((i) => ({ ...i, comandaId })) });
       }
 
       const closed = await tx.comanda.update({

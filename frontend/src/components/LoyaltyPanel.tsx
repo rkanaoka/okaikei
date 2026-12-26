@@ -11,10 +11,15 @@ const fmtDay = (iso: string) => iso.split('-').reverse().slice(0, 2).join('/');
 type Weekly = NonNullable<LoyaltyPreview['programs'][number]['weekly']>;
 function weeklyText(w: Weekly): string {
   switch (w.status) {
-    case 'APPLIED':           return `✓ ${fmtBRL(w.amount)} convertidos em consumação (${w.weeks}ª semana seguida)`;
+    case 'APPLIED':           return w.minConsumption != null
+      ? `✓ ${fmtBRL(w.amount)} isentos por consumo mínimo (${w.weeks}ª semana seguida)`
+      : `✓ ${fmtBRL(w.amount)} convertidos em consumação (${w.weeks}ª semana seguida)`;
     case 'NO_PREVIOUS_VISIT': return 'Não veio na semana passada. A visita de hoje conta para a próxima.';
     case 'ALREADY_USED':      return 'Benefício de hoje já usado em outra comanda.';
-    case 'NO_ITEM':           return 'Tem direito hoje, mas o item do benefício não está na comanda.';
+    case 'BELOW_MINIMUM':     return `Tem direito hoje. Faltam ${fmtBRL(w.missing)} para o consumo mínimo de ${fmtBRL(w.minConsumption ?? 0)}.`;
+    case 'NO_ITEM':           return w.minConsumption != null
+      ? 'Tem direito hoje, mas o item do benefício está indisponível no cardápio.'
+      : 'Tem direito hoje, mas o item do benefício não está na comanda.';
     case 'NO_CONSUMPTION':    return 'Tem direito hoje, mas falta outro consumo para abater.';
     default:                  return w.next
       ? `Vale a partir das ${w.startTime} de ${fmtDay(w.next.date)}${w.next.eligible ? ' (cliente com direito)' : ''}.` : '';

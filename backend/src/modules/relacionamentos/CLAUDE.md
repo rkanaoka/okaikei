@@ -15,6 +15,10 @@ O PDV (`OrdersService`) importa este módulo; este módulo **não** importa o PD
 - **Retorno semanal**: vale se houve presença exatamente 7 dias antes. O dia é o da **abertura** da comanda (São Paulo);
   quem abriu antes do horário conta se ainda estiver na casa a partir dele. 1 item convertido por cliente por dia.
 - "Convertido em consumação" = desconto de min(preço do item, restante do consumo, valor ainda devido).
+- **Consumo mínimo** (`returnMinConsumption`, opcional): a partir dele o item é **isento** (desconto do preço inteiro);
+  abaixo, é cobrado normalmente. Conta o valor cheio dos itens das `returnMinCategoryIds` (vazio = todas), nunca o próprio
+  item. Se o item não estiver na comanda, `OrdersService.computeClosure` o inclui na conta (base da taxa de serviço) e o
+  fechamento o grava em `comanda_items` (origem "Fidelidade", sem imprimir na cozinha) — só quando sai inteiro de graça.
 - A presença é gravada no fechamento da comanda com cliente identificado e inscrito (a 1ª visita não ganha, mas conta).
 - **Pontos**: sobre o consumo líquido de todos os descontos, sem taxa de serviço, arredondado para baixo.
   `cashbackPointValue` = R$ por ponto (null = cashback desligado); a tela mostra "100 pontos = R$ X".

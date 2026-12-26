@@ -314,6 +314,8 @@ export type LoyaltyRewardInput = { id?: string; name: string; menuItemId: string
 export type LoyaltyProgramInput = {
   name: string; description?: string | null; active: boolean;
   returnEnabled: boolean; returnDayOfWeek: number | null; returnStartTime: string | null; returnMenuItemId: string | null;
+  /** null = sem consumo mínimo (o item é convertido em consumação). Categorias vazias = todas contam. */
+  returnMinConsumption: number | string | null; returnMinCategoryIds: string[];
   pointsEnabled: boolean; pointsPerReal: number | string; cashbackPointValue: number | string | null;
   rewards: LoyaltyRewardInput[];
 };
@@ -331,11 +333,14 @@ export type LoyaltyPreview = {
   discount: number;
   lines:  Array<{ kind: 'RETURN' | 'REWARD' | 'CASHBACK'; label: string; amount: number; points: number }>;
   earned: Array<{ enrollmentId: string; programName: string; points: number }>;
+  /** Itens isentos que ainda não estão na comanda: entram nela no fechamento e já contam nos totais. */
+  addedItems: Array<{ menuItemId: string; quantity: number; unitPrice: number; menuItem: { name: string; categoryId: string | null; chargeServiceFee: boolean } }>;
   programs: Array<{
     enrollmentId: string; name: string;
     points: { balance: number; cashbackPointValue: number | null; rewards: Array<{ id: string; name: string; pointsCost: number; menuItemId: string | null }> } | null;
     weekly: {
-      status: 'APPLIED' | 'OUT_OF_WINDOW' | 'NO_PREVIOUS_VISIT' | 'ALREADY_USED' | 'NO_ITEM' | 'NO_CONSUMPTION';
+      status: 'APPLIED' | 'OUT_OF_WINDOW' | 'NO_PREVIOUS_VISIT' | 'ALREADY_USED' | 'NO_ITEM' | 'NO_CONSUMPTION' | 'BELOW_MINIMUM';
+      minConsumption: number | null; missing: number;
       weeks: number; amount: number; startTime: string | null; next: { date: string; eligible: boolean } | null;
     } | null;
   }>;
