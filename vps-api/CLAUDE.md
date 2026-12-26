@@ -5,7 +5,7 @@ Gateway público Fastify que roda na VPS do Bodogami.
 - Serve o cardápio digital (produtos, categorias, preços) a partir de um cache Redis.
 - Encaminha pedidos ao backend local (NestJS) via WireGuard VPN.
 - Protege o backend local com uma API key compartilhada.
-- Aplica rate limiting nas rotas públicas.
+- Aplica rate limiting nas rotas públicas (`src/rate-limits.ts`).
 
 ## Variáveis de ambiente
 
@@ -21,7 +21,15 @@ Gateway público Fastify que roda na VPS do Bodogami.
 Diagnóstico: chave diferente nos dois lados → backend responde 401 → `/api/pedidos*` devolve 502 e o log
 da VPS mostra "backend local recusou a chave". 503 "Could not reach local backend" = sem resposta (túnel/socat/backend parado).
 
-## Endpoints públicos (rate-limited: 30 req/min por IP)
+## Limite de requisições (`src/rate-limits.ts`)
+Por IP e por rota, por minuto: cardápio 300 · leitura do QR 60 · criar pedido 30 · adicionar itens 30 ·
+acompanhar comanda 600 · status do pagamento 300 · cancelar pagamento 60. Acima disso → 429.
+- Os celulares no Wi-Fi do restaurante compartilham um IP: dimensione para o salão cheio.
+- Declare na própria rota (`{ config: limits.x }`). Via hook `onRoute` o plugin ignora o limite sem avisar.
+- `trustProxy: 1` faz `req.ip` ser o do cliente (último salto antes do Traefik). Se entrar outro proxy na
+  frente (ex.: Cloudflare), ajustar esse número.
+
+## Endpoints públicos (limitados por IP)
 
 | Método | Rota                        | Descrição                                            |
 |--------|-----------------------------|------------------------------------------------------|
@@ -32,8 +40,8 @@ da VPS mostra "backend local recusou a chave". 503 "Could not reach local backen
 | POST   | `/api/pedidos`              | Cria pedido; body: `{ customerName, tableToken (código de acesso), items }` (`tableId`/`tableNumber` legados) |
 | GET    | `/api/pedidos/:token`       | Status da comanda                                    |
 | POST   | `/api/pedidos/:token/items` | Adiciona itens a uma comanda existente               |
-| GET    | `/api/pagamentos/:id`       | Estado do pagamento digital (limite próprio: 60/min) |
-| POST   | `/api/pagamentos/:id/cancelar` | Cliente desistiu do checkout (60/min)             |
+| GET    | `/api/pagamentos/:id`       | Estado do pagamento digital |
+| POST   | `/api/pagamentos/:id/cancelar` | Cliente desistiu do checkout                      |
 | POST   | `/api/pagamentos/webhook/:provider` | Webhook do Stripe — **sem** rate limit; corpo lido BRUTO e repassado ao restaurante, que valida a assinatura |
 
 `POST /api/pedidos` e `/items` respondem **202** `{ paymentRequired, paymentId, checkoutUrl }` quando a mesa exige

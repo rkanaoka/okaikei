@@ -12,7 +12,10 @@ import { internalRoutes } from './routes/internal';
 import { pagamentosRoutes, paymentWebhookRoutes } from './routes/pagamentos';
 
 async function bootstrap() {
-  const app = Fastify({ logger: true });
+  // trustProxy 1 = confia só no Traefik (um salto). Sem isso req.ip é o IP do próprio Traefik
+  // e todos os clientes dividiriam o mesmo limite. Não usar `true`: aceitaria um
+  // X-Forwarded-For forjado pelo cliente.
+  const app = Fastify({ logger: true, trustProxy: 1 });
 
   // CORS — open for the public cardapio-app
   await app.register(cors, { origin: '*' });
@@ -27,44 +30,21 @@ async function bootstrap() {
     brotliOptions: { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } },
   });
 
-  // Rate limiting — applied only to /api/* routes
+  // Limite de requisições — só nas rotas que declaram `config: limits.*` (rate-limits.ts)
   await app.register(rateLimit, {
     global: false,
-    max: 30,
-    timeWindow: '1 minute',
     keyGenerator: (req) => req.ip,
     errorResponseBuilder: (_req, context) => ({
       error: 'Too Many Requests',
-      message: `Rate limit exceeded. Try again in ${Math.ceil(context.ttl / 1000)}s.`,
+      message: `Muitas tentativas seguidas. Aguarde ${Math.ceil(context.ttl / 1000)}s e tente de novo.`,
       statusCode: 429,
     }),
   });
 
-  // Public routes with rate limiting
-  await app.register(async (publicScope) => {
-    publicScope.addHook('onRoute', (routeOptions) => {
-      // Apply rate limit config to every route registered in this scope
-      routeOptions.config = {
-        ...(routeOptions.config ?? {}),
-        rateLimit: {
-          max: 30,
-          timeWindow: '1 minute',
-        },
-      };
-    });
-
-    await publicScope.register(menuRoutes);
-    await publicScope.register(pedidosRoutes);
-  });
-
-  // Pagamento digital — limite próprio: o app consulta o status a cada poucos segundos
-  // ao voltar do checkout, sem competir com o limite de cardápio/pedidos.
-  await app.register(async (paymentScope) => {
-    paymentScope.addHook('onRoute', (routeOptions) => {
-      routeOptions.config = { ...(routeOptions.config ?? {}), rateLimit: { max: 60, timeWindow: '1 minute' } };
-    });
-    await paymentScope.register(pagamentosRoutes);
-  });
+  // Rotas públicas, com limite por IP
+  await app.register(menuRoutes);
+  await app.register(pedidosRoutes);
+  await app.register(pagamentosRoutes);
 
   // Webhook dos provedores de pagamento — sem rate limit (o Stripe envia em rajadas/reenvios)
   await app.register(paymentWebhookRoutes);

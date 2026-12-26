@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { CachedImage, getImage, setImage } from '../cache';
 import { fetchImage } from '../local-api';
+import { limits } from '../rate-limits';
 import { resolveMenu } from '../sync';
 
 // O navegador pode reusar o cardápio por 1 min sem perguntar e, depois disso, mostrar
@@ -8,7 +9,7 @@ import { resolveMenu } from '../sync';
 const MENU_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=600';
 
 export async function menuRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/menu', async (req: FastifyRequest, reply: FastifyReply) => {
+  app.get('/api/menu', { config: limits.menu }, async (req: FastifyRequest, reply: FastifyReply) => {
     try {
       const menu = await resolveMenu();
       reply.header('ETag', menu.etag).header('Cache-Control', MENU_CACHE_CONTROL);
@@ -23,7 +24,7 @@ export async function menuRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/menu/categories', async (_req: FastifyRequest, reply: FastifyReply) => {
+  app.get('/api/menu/categories', { config: limits.menu }, async (_req: FastifyRequest, reply: FastifyReply) => {
     try {
       const menu = await resolveMenu();
       return reply.header('Cache-Control', MENU_CACHE_CONTROL).type('application/json; charset=utf-8').send(menu.categoriesJson);
