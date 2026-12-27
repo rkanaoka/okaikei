@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert = require('node:assert/strict');
-import { LoyaltyMember, planLoyalty, saoPauloClock, weeksInARow } from '../src/modules/relacionamentos/domain/value-objects/loyalty-rules';
+import { LoyaltyMember, missingBenefitItems, planLoyalty, saoPauloClock, weeksInARow } from '../src/modules/relacionamentos/domain/value-objects/loyalty-rules';
 import { isValidCnpj, isValidCpf } from '../src/modules/relacionamentos/domain/value-objects/tax-id';
 
 const COUVERT = { menuItemId: 'couvert', name: 'Couvert Lúdico', quantity: 1, unitPrice: 28 };
@@ -13,6 +13,7 @@ function member(over: Partial<LoyaltyMember> = {}, program: Partial<LoyaltyMembe
     enrollmentId: 'e1', pointsBalance: 0, visits: [LAST], ...over,
     program: {
       id: 'p1', name: 'Dojo', returnEnabled: true, returnDayOfWeek: 3, returnStartTime: '17:00', returnMenuItemId: 'couvert',
+      returnMinConsumption: null, returnMinCategoryIds: [],
       pointsEnabled: true, pointsPerReal: 1, cashbackPointValue: 0.05,
       rewards: [{ id: 'r-ramen', name: 'Ramen', menuItemId: 'ramen', pointsCost: 500, active: true },
                 { id: 'r-dado', name: 'Dado', menuItemId: null, pointsCost: 100, active: true }], ...program,
@@ -100,4 +101,39 @@ test('mesmo item em dois programas: cada unidade recebe um benefício só', () =
 test('CPF e CNPJ, inclusive alfanumérico', () => {
   assert.ok(isValidCpf('52998224725') && !isValidCpf('52998224724') && !isValidCpf('11111111111'));
   assert.ok(isValidCnpj('11222333000181') && !isValidCnpj('11222333000182') && isValidCnpj('12ABC34501DE35'));
+});
+
+test('consumo mínimo: isenta o item inteiro só a partir do valor, sem contar o próprio item', () => {
+  const m = [member({}, { returnMinConsumption: 40 })];
+  const at = (price: number) => plan({ members: m, items: [COUVERT, { ...RAMEN, unitPrice: price }] });
+  assert.equal(at(40).discount, 28);
+  assert.equal(at(40).lines[0].label, 'Dojo: Couvert Lúdico isento');
+  const below = at(39.99);
+  assert.equal(below.discount, 0);
+  assert.equal(below.returns[0].status, 'BELOW_MINIMUM');
+  assert.equal(below.returns[0].missing, 0.01);
+  assert.equal(below.visits.length, 1); // a visita conta para a semana seguinte
+  assert.equal(plan({ members: m, items: [{ ...COUVERT, quantity: 3 }] }).discount, 0);
+  // mínimo menor que o preço do item: isenta inteiro, não só até o restante do consumo
+  assert.equal(plan({ members: [member({}, { returnMinConsumption: 10 })], items: [COUVERT, { ...RAMEN, unitPrice: 10 }] }).discount, 28);
+});
+
+test('consumo mínimo por categoria', () => {
+  const m = [member({}, { returnMinConsumption: 40, returnMinCategoryIds: ['pratos', 'bebidas'] })];
+  const cat = (categoryId: string | null) => plan({ members: m, items: [COUVERT, { ...RAMEN, categoryId }] }).discount;
+  assert.equal(cat('pratos'), 28);
+  assert.equal(cat('loja'), 0);
+  assert.equal(cat(null), 0);
+});
+
+test('item isento que falta na comanda é pedido para inclusão', () => {
+  const missing = (m: LoyaltyMember, items = [RAMEN], now = WED_19H) => missingBenefitItems({ members: [m], items, openedAt: now, now });
+  const min = { returnMinConsumption: 40 };
+  assert.deepEqual(missing(member({}, min)), ['couvert']);
+  assert.deepEqual(missing(member({}, min), [COUVERT, RAMEN]), []);
+  assert.deepEqual(missing(member()), []);                                     // sem consumo mínimo não inclui
+  assert.deepEqual(missing(member({}, { returnMinConsumption: 60 })), []);     // abaixo do mínimo
+  assert.deepEqual(missing(member({ visits: [] }, min)), []);                  // não veio na semana anterior
+  assert.deepEqual(missing(member({ visits: [LAST, { date: '2026-12-23', benefitAmount: 28 }] }, min)), []); // já usou hoje
+  assert.deepEqual(missing(member({}, min), [RAMEN], new Date('2026-12-24T22:00:00Z')), []); // quinta
 });

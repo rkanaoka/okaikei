@@ -200,6 +200,9 @@ export default function CheckoutPage() {
             {preview && (
               <>
                 {line('Subtotal', money(preview.subtotal))}
+                {(preview.loyalty?.addedItems ?? []).map((i) => (
+                  <div key={i.menuItemId} style={{ fontSize: 13, color: C.textMuted }}>Inclui {i.menuItem.name} ({money(i.unitPrice)}), isento pela fidelidade</div>
+                ))}
                 {line('Taxa de serviço', feeRemoved ? 'removida' : money(preview.serviceFee), feeRemoved ? C.danger : C.text)}
                 {preview.discount > 0 && line(`Desconto${discount?.reasonLabel ? ` (${discount.reasonLabel})` : ''}`, `− ${money(preview.discount)}`, C.success)}
                 {preview.voucherDiscount > 0 && line(`Voucher ${preview.voucherCode}`, `− ${money(preview.voucherDiscount)}`, C.success)}

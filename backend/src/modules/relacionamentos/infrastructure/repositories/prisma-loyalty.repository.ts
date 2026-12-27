@@ -49,6 +49,10 @@ export class PrismaLoyaltyRepository implements LoyaltyRepositoryPort {
     return this.prisma.menuItem.count({ where: { id: { in: ids }, deletedAt: null } });
   }
 
+  async countCategories(ids: string[]) {
+    return this.prisma.menuCategory.count({ where: { id: { in: ids } } });
+  }
+
   async findActiveMembers(customerId: string): Promise<LoyaltyMember[]> {
     const rows = await this.prisma.loyaltyEnrollment.findMany({
       where: { customerId, active: true, program: { active: true } },
@@ -62,6 +66,7 @@ export class PrismaLoyaltyRepository implements LoyaltyRepositoryPort {
       program: {
         ...e.program,
         pointsPerReal: Number(e.program.pointsPerReal),
+        returnMinConsumption: e.program.returnMinConsumption == null ? null : Number(e.program.returnMinConsumption),
         cashbackPointValue: e.program.cashbackPointValue == null ? null : Number(e.program.cashbackPointValue),
       },
     }));

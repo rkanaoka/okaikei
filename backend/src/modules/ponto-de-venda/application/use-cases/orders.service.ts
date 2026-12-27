@@ -357,7 +357,14 @@ export class OrdersService {
       voucherCode: c.voucher?.code ?? null, voucherDiscount: c.voucherDiscount,
       partnershipCode: c.partnership?.code ?? null, partnershipDiscount: c.partnershipDiscount,
       loyaltyDiscount: c.loyaltyDiscount,
-      loyalty: comanda.customerId ? this.loyalty.describe(c.loyaltyPlan, c.loyaltyMembers) : null,
+      loyalty: comanda.customerId ? {
+        ...this.loyalty.describe(c.loyaltyPlan, c.loyaltyMembers),
+        // Já somados no subtotal; só são gravados na comanda quando ela fecha
+        addedItems: c.addedItems.map((i) => ({
+          menuItemId: i.menuItemId, quantity: i.quantity, unitPrice: i.unitPrice,
+          menuItem: { name: i.menuItem.name, categoryId: i.menuItem.categoryId, chargeServiceFee: i.menuItem.chargeServiceFee },
+        })),
+      } : null,
       total: c.total, alreadyPaid: c.alreadyPaid, due: c.due, overpaid: c.overpaid,
     };
   }
@@ -433,7 +440,7 @@ export class OrdersService {
       if (!discountReason) throw new BadRequestException('Motivo de desconto não encontrado');
     }
 
-    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, loyaltyDiscount, loyaltyPlan, total, alreadyPaid, due } =
+    const { subtotal, voucher, voucherDiscount, partnership, partnershipDiscount, loyaltyDiscount, loyaltyPlan, addedItems, total, alreadyPaid, due } =
       await this.computeClosure(comanda, dto);
 
     await this.paymentMethods.assertUsable(dto.payments.map((p) => p.method));
@@ -472,6 +479,7 @@ export class OrdersService {
           notes:         p.notes ?? null,
           cashSessionId: openSession?.id ?? null,
         })),
+        addedItems: addedItems.map(({ id, menuItemId, quantity, unitPrice, origin }) => ({ id, menuItemId, quantity, unitPrice, origin })),
         voucherId: dto.voucherId,
         voucherDiscount,
         customerId: comanda.customerId ?? null,
@@ -503,8 +511,36 @@ export class OrdersService {
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  /** Regras de totalização do fechamento: taxa de serviço, desconto, voucher, parceria e fidelidade. */
+  /**
+   * Totais do fechamento. Item isento pela fidelidade que não foi lançado entra na conta (o valor dele conta
+   * na taxa de serviço), mas só se sair inteiro de graça: nunca cobra do cliente algo que ele não pediu.
+   */
   private async computeClosure(comanda: any, dto: ClosureAdjustments) {
+    const addedItems = await this.missingBenefitItems(comanda);
+    if (addedItems.length) {
+      const totals = await this.computeTotals({ ...comanda, items: [...comanda.items, ...addedItems] }, dto);
+      const free = addedItems.every((a) => {
+        const lines = totals.loyaltyPlan.lines.filter((l) => l.kind === 'RETURN' && l.menuItemId === a.menuItemId);
+        return lines.length > 0 && lines.every((l) => l.amount >= a.unitPrice);
+      });
+      if (free) return { ...totals, addedItems };
+    }
+    return { ...(await this.computeTotals(comanda, dto)), addedItems: [] as typeof addedItems };
+  }
+
+  private async missingBenefitItems(comanda: any) {
+    const ids = await this.loyalty.missingItems({ customerId: comanda.customerId ?? null, items: comanda.items, openedAt: comanda.openedAt });
+    const items: Array<{ id: string; menuItemId: string; quantity: number; unitPrice: number; origin: string; menuItem: any }> = [];
+    for (const menuItemId of ids) {
+      const menuItem = await this.repo.findMenuItemById(menuItemId);
+      if (!menuItem || !menuItem.available || menuItem.deletedAt) continue;
+      items.push({ id: uuidv7(), menuItemId, quantity: 1, unitPrice: Number(menuItem.price), origin: 'Fidelidade', menuItem });
+    }
+    return items;
+  }
+
+  /** Regras de totalização: taxa de serviço, desconto, voucher, parceria e fidelidade. */
+  private async computeTotals(comanda: any, dto: ClosureAdjustments) {
     const subtotal       = comanda.items.reduce((s: number, i: any) => s + Number(i.unitPrice) * i.quantity, 0);
     const serviceFeeBase = this.serviceFeeBase(comanda.items);
 

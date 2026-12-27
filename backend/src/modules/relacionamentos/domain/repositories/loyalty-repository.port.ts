@@ -21,6 +21,7 @@ export interface LoyaltyRepositoryPort {
     id?: string; name: string; menuItemId: string | null; pointsCost: number; active: boolean;
   }> | null): Promise<any>;
   countUsableMenuItems(ids: string[]): Promise<number>;
+  countCategories(ids: string[]): Promise<number>;
 
   /** Adesões ativas em programas ativos, com o que as regras precisam. */
   findActiveMembers(customerId: string): Promise<LoyaltyMember[]>;

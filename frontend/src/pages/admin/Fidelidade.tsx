@@ -6,10 +6,12 @@ import { BRAND, Card, PageHeader, Btn, ModalShell, Field, inputStyle, fmtBRL, Em
 const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 
 type MenuItem = { id: string; name: string; price: string | number };
+type Category = { id: string; name: string };
 type RewardForm = { key: number; id?: string; name: string; menuItemId: string; pointsCost: string; active: boolean };
 type Form = {
   id?: string; name: string; description: string; active: boolean;
   returnEnabled: boolean; returnDayOfWeek: string; returnStartTime: string; returnMenuItemId: string;
+  minEnabled: boolean; minConsumption: string; minCategoryIds: string[];
   pointsEnabled: boolean; pointsPerReal: string; cashbackEnabled: boolean;
   /** Quantos reais valem 100 pontos (mais fácil de pensar que o valor de 1 ponto). */
   cashbackPer100: string;
@@ -20,6 +22,7 @@ let nextKey = 1;
 const FORM_VAZIO: Form = {
   name: '', description: '', active: true,
   returnEnabled: false, returnDayOfWeek: '3', returnStartTime: '17:00', returnMenuItemId: '',
+  minEnabled: false, minConsumption: '', minCategoryIds: [],
   pointsEnabled: true, pointsPerReal: '1', cashbackEnabled: false, cashbackPer100: '', rewards: [],
 };
 const num = (v: string | number) => String(Number(v)).replace('.', ',');
@@ -27,6 +30,7 @@ const num = (v: string | number) => String(Number(v)).replace('.', ',');
 export default function Fidelidade() {
   const [programs, setPrograms] = useState<LoyaltyProgramRow[]>([]);
   const [items, setItems]       = useState<MenuItem[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState('');
   const [form, setForm] = useState<Form | null>(null);
@@ -39,6 +43,7 @@ export default function Fidelidade() {
   useEffect(() => {
     load();
     menuApi.listAll().then((d: any) => setItems([...d].sort((a, b) => a.name.localeCompare(b.name)))).catch((e: any) => setLoadErr(e.message));
+    menuApi.categories.list().then((d: any) => setCategories(d)).catch((e: any) => setLoadErr(e.message));
   }, [load]);
 
   /** Preenche com as regras do Dojo; o operador confere e salva. */
@@ -56,6 +61,9 @@ export default function Fidelidade() {
       id: p.id, name: p.name, description: p.description ?? '', active: p.active,
       returnEnabled: p.returnEnabled, returnDayOfWeek: String(p.returnDayOfWeek ?? 3),
       returnStartTime: p.returnStartTime ?? '17:00', returnMenuItemId: p.returnMenuItemId ?? '',
+      minEnabled: p.returnMinConsumption != null,
+      minConsumption: p.returnMinConsumption != null ? Number(p.returnMinConsumption).toFixed(2) : '',
+      minCategoryIds: p.returnMinCategoryIds,
       pointsEnabled: p.pointsEnabled, pointsPerReal: String(Number(p.pointsPerReal)),
       cashbackEnabled: p.cashbackPointValue != null,
       cashbackPer100: p.cashbackPointValue != null ? (Number(p.cashbackPointValue) * 100).toFixed(2) : '',
@@ -63,6 +71,7 @@ export default function Fidelidade() {
     });
   }
 
+  const categoryNames = (ids: string[]) => ids.length ? categories.filter(c => ids.includes(c.id)).map(c => c.name).join(', ') : 'consumo';
   const temDojo = programs.some(p => /dojo/i.test(p.name));
   return (
     <div>
@@ -90,7 +99,8 @@ export default function Fidelidade() {
               <ul style={{ margin: '12px 0 0', paddingLeft: 18, fontSize: 13, color: '#444', lineHeight: 1.7 }}>
                 {p.returnEnabled && (
                   <li><b>Retorno semanal:</b> {DIAS[p.returnDayOfWeek ?? 0]} a partir das {p.returnStartTime}.{' '}
-                    {p.returnMenuItem ? <>{p.returnMenuItem.name} ({fmtBRL(p.returnMenuItem.price)}) vira consumação para quem veio na semana anterior.</>
+                    {p.returnMenuItem ? <>{p.returnMenuItem.name} ({fmtBRL(p.returnMenuItem.price)}) {p.returnMinConsumption != null
+                      ? `isento a partir de ${fmtBRL(p.returnMinConsumption)} em ${categoryNames(p.returnMinCategoryIds)}` : 'vira consumação'} para quem veio na semana anterior.</>
                       : <span style={{ color: BRAND.red }}>Escolha o item convertido.</span>}</li>
                 )}
                 {p.pointsEnabled && <li><b>Pontos:</b> R$ 1 = {num(p.pointsPerReal)} {Number(p.pointsPerReal) === 1 ? 'ponto' : 'pontos'}</li>}
@@ -104,7 +114,7 @@ export default function Fidelidade() {
           ))}
         </div>
       )}
-      {form && <ProgramModal initial={form} items={items} onClose={() => setForm(null)} onSaved={async () => { setForm(null); await load(); }} />}
+      {form && <ProgramModal initial={form} items={items} categories={categories} onClose={() => setForm(null)} onSaved={async () => { setForm(null); await load(); }} />}
     </div>
   );
 }
@@ -113,7 +123,7 @@ const box: React.CSSProperties = { border: '1.5px solid #e3e7ec', borderRadius: 
 const toggle: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, fontWeight: 800, color: BRAND.navy, cursor: 'pointer' };
 const hint: React.CSSProperties = { margin: '4px 0 12px', fontSize: 12, color: '#777', lineHeight: 1.5 };
 
-function ProgramModal({ initial, items, onClose, onSaved }: { initial: Form; items: MenuItem[]; onClose: () => void; onSaved: () => void }) {
+function ProgramModal({ initial, items, categories, onClose, onSaved }: { initial: Form; items: MenuItem[]; categories: Category[]; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState<Form>(initial);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -126,11 +136,15 @@ function ProgramModal({ initial, items, onClose, onSaved }: { initial: Form; ite
 
   async function save() {
     if (form.pointsEnabled && form.cashbackEnabled && !(per100 > 0)) { setErr('Informe quantos reais valem 100 pontos.'); return; }
+    if (form.returnEnabled && form.minEnabled && !(Number(form.minConsumption) > 0)) { setErr('Informe o valor do consumo mínimo.'); return; }
     setSaving(true); setErr('');
     const payload: LoyaltyProgramInput = {
       name: form.name, description: form.description, active: form.active,
       returnEnabled: form.returnEnabled, returnDayOfWeek: Number(form.returnDayOfWeek), returnStartTime: form.returnStartTime,
       returnMenuItemId: form.returnMenuItemId || null,
+      returnMinConsumption: form.minEnabled ? Number(form.minConsumption) : null,
+      // Categoria apagada depois de escolhida não volta para o servidor
+      returnMinCategoryIds: form.minCategoryIds.filter(id => categories.some(c => c.id === id)),
       pointsEnabled: form.pointsEnabled, pointsPerReal: ptsPerReal,
       cashbackPointValue: form.cashbackEnabled ? Number((per100 / 100).toFixed(4)) : null,
       rewards: form.rewards.map(r => ({ id: r.id, name: r.name, menuItemId: r.menuItemId || null, pointsCost: Number(r.pointsCost), active: r.active })),
@@ -149,8 +163,8 @@ function ProgramModal({ initial, items, onClose, onSaved }: { initial: Form; ite
 
       <div style={box}>
         <label style={toggle}><input type="checkbox" checked={form.returnEnabled} onChange={e => set({ returnEnabled: e.target.checked })} />Retorno semanal</label>
-        <p style={hint}>Quem veio no mesmo dia da semana anterior converte um item em consumação. Se faltar uma semana, precisa vir uma vez para voltar a valer.</p>
-        {form.returnEnabled && (
+        <p style={hint}>Quem veio no mesmo dia da semana anterior ganha o valor de um item: convertido em consumação ou, com consumo mínimo, isento. Se faltar uma semana, precisa vir uma vez para voltar a valer.</p>
+        {form.returnEnabled && (<>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr .8fr 1.8fr', gap: 12 }}>
             <Field label="Dia">
               <select aria-label="Dia" style={inputStyle} value={form.returnDayOfWeek} onChange={e => set({ returnDayOfWeek: e.target.value })}>
@@ -158,13 +172,37 @@ function ProgramModal({ initial, items, onClose, onSaved }: { initial: Form; ite
               </select>
             </Field>
             <Field label="A partir das"><input aria-label="A partir das" type="time" style={inputStyle} value={form.returnStartTime} onChange={e => set({ returnStartTime: e.target.value })} /></Field>
-            <Field label="Item convertido em consumação">
-              <select aria-label="Item convertido em consumação" style={inputStyle} value={form.returnMenuItemId} onChange={e => set({ returnMenuItemId: e.target.value })}>
+            <Field label={form.minEnabled ? 'Item isento' : 'Item convertido em consumação'}>
+              <select aria-label="Item do benefício" style={inputStyle} value={form.returnMenuItemId} onChange={e => set({ returnMenuItemId: e.target.value })}>
                 <option value="">Selecione…</option>{itemOptions}
               </select>
             </Field>
           </div>
-        )}
+          <label style={{ ...toggle, fontSize: 13 }}><input type="checkbox" checked={form.minEnabled} onChange={e => set({ minEnabled: e.target.checked })} />Exigir consumo mínimo</label>
+          {form.minEnabled && (
+            <div style={{ marginTop: 10, fontSize: 13 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                A partir de R$
+                <CurrencyInput aria-label="Consumo mínimo" value={form.minConsumption} onChange={v => set({ minConsumption: v })} style={{ ...inputStyle, width: 100 }} />
+                em consumo
+              </div>
+              <p style={{ ...hint, marginBottom: 8 }}>
+                O item sai isento; se não estiver na comanda, é incluído no fechamento e o valor dele conta na gorjeta.
+                Abaixo do mínimo ele é cobrado normalmente. O próprio item nunca conta para o mínimo.
+              </p>
+              <div style={{ fontWeight: 700, color: '#666', marginBottom: 6 }}>Categorias que contam (nenhuma marcada = todas)</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px' }}>
+                {categories.map(c => (
+                  <label key={c.id} style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={form.minCategoryIds.includes(c.id)}
+                      onChange={e => set({ minCategoryIds: e.target.checked ? [...form.minCategoryIds, c.id] : form.minCategoryIds.filter(i => i !== c.id) })} />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </>)}
       </div>
 
       <div style={box}>

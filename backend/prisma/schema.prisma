@@ -605,6 +605,10 @@ model LoyaltyProgram {
   returnDayOfWeek  Int?    @map("return_day_of_week") // 0=domingo..6=sábado
   returnStartTime  String? @map("return_start_time") @db.VarChar(5) // "HH:mm" (Brasília)
   returnMenuItemId String? @map("return_menu_item_id") @db.Uuid
+  // Consumo mínimo que isenta o item (nulo = sem mínimo: o item é convertido em consumação)
+  returnMinConsumption Decimal? @map("return_min_consumption") @db.Decimal(10, 2)
+  // ids de MenuCategory que contam para o mínimo; vazio = todas
+  returnMinCategoryIds String[] @default([]) @map("return_min_category_ids")
 
   // Pontos
   pointsEnabled      Boolean  @default(false) @map("points_enabled")

@@ -2,7 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { CustomersService } from './customers.service';
 import { LOYALTY_REPOSITORY_PORT, LoyaltyRepositoryPort, TransactionHandle } from '@/modules/relacionamentos/domain/repositories/loyalty-repository.port';
 import {
-  LoyaltyChoices, LoyaltyMember, LoyaltyPlan, LoyaltyRuleError, dayOfWeekOf, planLoyalty, saoPauloClock, weeksInARow, addDays,
+  LoyaltyChoices, LoyaltyMember, LoyaltyPlan, LoyaltyRuleError, dayOfWeekOf, missingBenefitItems, planLoyalty, saoPauloClock, weeksInARow, addDays,
 } from '@/modules/relacionamentos/domain/value-objects/loyalty-rules';
 
 export interface LoyaltyContext {
@@ -55,6 +55,14 @@ export class LoyaltyService {
       if (!dto.returnMenuItemId) throw new BadRequestException('Escolha o item convertido em consumação');
       menuItemIds.add(dto.returnMenuItemId);
       Object.assign(data, { returnDayOfWeek: day, returnStartTime: time, returnMenuItemId: dto.returnMenuItemId });
+
+      const min = dto.returnMinConsumption == null || dto.returnMinConsumption === '' ? null : Number(dto.returnMinConsumption);
+      if (min !== null && !(min > 0 && min <= 100_000)) throw new BadRequestException('Consumo mínimo deve ser maior que zero');
+      const categoryIds = [...new Set<string>((Array.isArray(dto.returnMinCategoryIds) ? dto.returnMinCategoryIds : []).map(String))];
+      if (min !== null && categoryIds.length && (await this.repo.countCategories(categoryIds)) !== categoryIds.length) {
+        throw new BadRequestException('Uma das categorias do consumo mínimo não existe mais');
+      }
+      Object.assign(data, { returnMinConsumption: min, returnMinCategoryIds: min === null ? [] : categoryIds });
     }
 
     let rewards: Parameters<LoyaltyRepositoryPort['saveProgram']>[2] = [];
@@ -132,6 +140,20 @@ export class LoyaltyService {
 
   // ── Comanda (usado pelo PDV) ─────────────────────────────────────────────
 
+  /** Itens (ids do cardápio) isentos por consumo mínimo que faltam na comanda. */
+  async missingItems(ctx: Pick<LoyaltyContext, 'customerId' | 'items' | 'openedAt'>, now = new Date()): Promise<string[]> {
+    if (!ctx.customerId) return [];
+    const members = await this.repo.findActiveMembers(ctx.customerId);
+    return missingBenefitItems({ members, items: this.toRuleItems(ctx.items), openedAt: new Date(ctx.openedAt), now });
+  }
+
+  private toRuleItems(items: any[]) {
+    return items.map((i) => ({
+      menuItemId: i.menuItemId, name: i.menuItem?.name ?? 'Item', quantity: i.quantity, unitPrice: Number(i.unitPrice),
+      categoryId: i.menuItem?.categoryId ?? null,
+    }));
+  }
+
   /** Calcula descontos, pontos e presença da comanda. Não grava nada. */
   async evaluate(ctx: LoyaltyContext, now = new Date()): Promise<{ plan: LoyaltyPlan; members: LoyaltyMember[] }> {
     const chosen = (ctx.choices?.rewardIds?.length ?? 0) > 0 || (ctx.choices?.cashback?.length ?? 0) > 0;
@@ -143,9 +165,7 @@ export class LoyaltyService {
     try {
       const plan = planLoyalty({
         members, now, openedAt: new Date(ctx.openedAt), netConsumption: ctx.netConsumption, maxDiscount: ctx.maxDiscount, choices: ctx.choices,
-        items: ctx.items.map((i) => ({
-          menuItemId: i.menuItemId, name: i.menuItem?.name ?? 'Item', quantity: i.quantity, unitPrice: Number(i.unitPrice),
-        })),
+        items: this.toRuleItems(ctx.items),
       });
       return { plan, members };
     } catch (e) {
@@ -174,7 +194,8 @@ export class LoyaltyService {
             balance: m.pointsBalance, cashbackPointValue: p.cashbackPointValue,
             rewards: p.rewards.filter((r) => r.active).map(({ id, name, pointsCost, menuItemId }) => ({ id, name, pointsCost, menuItemId })),
           } : null,
-          weekly: ret ? { status: ret.status, weeks: ret.weeks, amount: ret.amount, startTime: p.returnStartTime, next } : null,
+          weekly: ret ? { status: ret.status, weeks: ret.weeks, amount: ret.amount, startTime: p.returnStartTime, next,
+            minConsumption: p.returnMinConsumption, missing: ret.missing } : null,
         };
       }),
     };

@@ -23,6 +23,8 @@ export interface Preview {
   partnershipCode: string | null; partnershipDiscount: number; total: number;
   /** Fidelidade do cliente identificado no Caixa. Ausente em servidor desatualizado. */
   loyaltyDiscount?: number;
+  /** `addedItems`: isentos que entram na comanda ao fechar; já somados em `subtotal`. */
+  loyalty?: { addedItems?: { menuItemId: string; unitPrice: number; menuItem: { name: string } }[] } | null;
   /** Já pago online pelo cliente; `due` é o que falta cobrar. Ausentes em servidor desatualizado. */
   alreadyPaid?: number; due?: number; overpaid?: number;
 }

@@ -64,6 +64,8 @@ export interface OrdersRepositoryPort {
   closeComandaWithPayments(comandaId: string, data: {
     closureData: Record<string, any>;
     payments: Array<{ id: string; method: string; amount: number; notes?: string | null; cashSessionId?: string | null }>;
+    /** Itens que entram na comanda no fechamento (isentos pela fidelidade). */
+    addedItems?: Array<{ id: string; menuItemId: string; quantity: number; unitPrice: number; origin: string }>;
     voucherId?: string;
     voucherDiscount?: number;
     /** Cliente usado no cálculo: se mudou em outro terminal, o fechamento é recusado. */

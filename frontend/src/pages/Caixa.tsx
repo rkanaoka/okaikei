@@ -249,14 +249,17 @@ export default function Caixa() {
 
   const addAvailableItems = menuItems.filter((i:any) => i.available);
 
-  const subtotal   = (comanda?.items ?? []).reduce((s:number,i:any) => s + i.quantity * parseFloat(i.unitPrice), 0);
+  // Item isento pela fidelidade que falta na comanda: entra nela no fechamento, então já conta nos totais
+  const addedItems = comanda?.customerId ? (loyaltyPreview?.addedItems ?? []) : [];
+  const billItems: any[] = [...(comanda?.items ?? []), ...addedItems];
+  const subtotal   = billItems.reduce((s:number,i:any) => s + i.quantity * parseFloat(i.unitPrice), 0);
   const discRaw    = discount.type === 'percent' ? subtotal * (parseFloat(discount.value)||0) / 100 : (parseFloat(discount.value)||0);
   const discVal    = Math.min(subtotal, Math.max(0, discRaw));
   // Espelha o calculo de OrdersService.computeVoucherDiscount no backend, só pra
   // pré-visualizar o total corretamente antes de fechar (o backend é quem decide de verdade).
   const voucherVal = (() => {
     if (!appliedVoucher) return 0;
-    const items = comanda?.items ?? [];
+    const items = billItems;
     const base = appliedVoucher.menuItemIds?.length > 0
       ? items.filter((i:any) => appliedVoucher.menuItemIds.includes(i.menuItemId)).reduce((s:number,i:any) => s + i.quantity * parseFloat(i.unitPrice), 0)
       : subtotal;
@@ -269,7 +272,7 @@ export default function Caixa() {
   // cupom da parceria é avaliado independentemente e os descontos se somam.
   const partnershipVal = (() => {
     if (!appliedPartnership) return 0;
-    const items = comanda?.items ?? [];
+    const items = billItems;
     let total = 0;
     for (const c of appliedPartnership.coupons ?? []) {
       if (!c.active) continue;
@@ -297,9 +300,11 @@ export default function Caixa() {
     }
     return Math.max(0, Math.min(subtotal, total));
   })();
+  const feeBase    = (comanda?.serviceFeeBase ?? subtotal)
+    + addedItems.reduce((s,i) => s + (i.menuItem.chargeServiceFee ? i.quantity * i.unitPrice : 0), 0);
   const surchVal   = surcharge.type && parseFloat(surcharge.value) > 0
     // serviceFeeBase: só os itens que cobram taxa de serviço, como no fechamento
-    ? (surcharge.type === 'percent' ? (comanda?.serviceFeeBase ?? subtotal) * parseFloat(surcharge.value) / 100 : parseFloat(surcharge.value))
+    ? (surcharge.type === 'percent' ? feeBase * parseFloat(surcharge.value) / 100 : parseFloat(surcharge.value))
     : 0;
   const loyaltyVal = comanda?.customerId ? (loyaltyPreview?.discount ?? 0) : 0;
   const total      = Math.max(0, subtotal - discVal - voucherVal - partnershipVal - loyaltyVal + surchVal);
@@ -337,7 +342,7 @@ export default function Caixa() {
         if (!stale) { setLoyaltyPreview(r.loyalty); setLoyaltyError(''); }
       } catch (e:any) {
         // Mantém os programas na tela (para desfazer a escolha), mas sem desconto
-        if (!stale) { setLoyaltyPreview(p => p && { ...p, discount:0, lines:[], earned:[] }); setLoyaltyError(e.message); }
+        if (!stale) { setLoyaltyPreview(p => p && { ...p, discount:0, lines:[], earned:[], addedItems:[] }); setLoyaltyError(e.message); }
       } finally { if (!stale) setLoyaltyBusy(false); }
     }, 250);
     return () => { stale = true; window.clearTimeout(t); };
@@ -878,6 +883,11 @@ export default function Caixa() {
             <span style={{ color:'#666' }}>Subtotal</span>
             <span style={{ fontWeight:700, color:BRAND.navy }}>{fmtBRL(subtotal)}</span>
           </div>
+          {addedItems.map((i) => (
+            <div key={i.menuItemId} style={{ fontSize:12, color:'#666', margin:'-4px 0 8px' }}>
+              Inclui {i.menuItem.name} ({fmtBRL(i.unitPrice)}), que entra na comanda ao fechar e sai isento.
+            </div>
+          ))}
 
           {comanda?.status !== 'CLOSED' && (
             <>
