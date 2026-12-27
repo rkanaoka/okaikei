@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { cancelarPagamento, forwardPaymentWebhook, getPagamento } from '../local-api';
+import { limits } from '../rate-limits';
 import { handleBackendError } from './pedidos';
 
 // Pagamento digital do cardápio (Stripe…). O pedido de mesa com pagamento digital só vai
@@ -7,10 +8,10 @@ import { handleBackendError } from './pedidos';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Rotas públicas (rate-limited no index.ts). */
+/** Rotas públicas (limites em rate-limits.ts). */
 export async function pagamentosRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/pagamentos/:id — o restaurante relê o estado no provedor se ainda pendente
-  app.get('/api/pagamentos/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+  app.get('/api/pagamentos/:id', { config: limits.pagamento }, async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
     const { id } = req.params;
     if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'Not found', message: 'Pagamento não encontrado.' });
     try {
@@ -21,7 +22,7 @@ export async function pagamentosRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // POST /api/pagamentos/:id/cancelar — cliente voltou do checkout sem pagar
-  app.post('/api/pagamentos/:id/cancelar', async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+  app.post('/api/pagamentos/:id/cancelar', { config: limits.cancelarPagamento }, async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
     const { id } = req.params;
     if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'Not found', message: 'Pagamento não encontrado.' });
     try {

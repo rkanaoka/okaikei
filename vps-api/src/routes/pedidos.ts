@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AxiosError } from 'axios';
 import { createPedido, getComanda, addPedidoItems, createMesaAccess, CreatePedidoBody, AddItemsBody } from '../local-api';
+import { limits } from '../rate-limits';
 
 function isAxiosError(err: unknown): err is AxiosError {
   return (err as AxiosError).isAxiosError === true;
@@ -79,6 +80,7 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
   // POST /api/pedidos
   app.post(
     '/api/pedidos',
+    { config: limits.pedido },
     async (req: FastifyRequest<{ Body: CreatePedidoRequestBody }>, reply: FastifyReply) => {
       const { customerName, tableToken, tableId, tableNumber, items } = req.body ?? {};
 
@@ -122,6 +124,7 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
   // de acesso aleatório e temporário (padrão 15h). Sem cache: cada leitura gera um código novo.
   app.post(
     '/api/mesa/acesso',
+    { config: limits.mesaAcesso },
     async (req: FastifyRequest<{ Body: { qrToken?: unknown } }>, reply: FastifyReply) => {
       const qrToken = req.body?.qrToken;
       if (typeof qrToken !== 'string' || !/^[A-Za-z0-9_-]{8,32}$/.test(qrToken)) {
@@ -141,6 +144,7 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/pedidos/:token
   app.get(
     '/api/pedidos/:token',
+    { config: limits.comanda },
     async (req: FastifyRequest<{ Params: TokenParams }>, reply: FastifyReply) => {
       const { token } = req.params;
       try {
@@ -155,6 +159,7 @@ export async function pedidosRoutes(app: FastifyInstance): Promise<void> {
   // POST /api/pedidos/:token/items
   app.post(
     '/api/pedidos/:token/items',
+    { config: limits.pedido },
     async (
       req: FastifyRequest<{ Params: TokenParams; Body: AddItemsRequestBody }>,
       reply: FastifyReply
